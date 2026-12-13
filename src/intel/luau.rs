@@ -533,14 +533,22 @@ impl Visitor for Analyzer {
                     }
                     match var {
                         Var::Name(t) => pending.push((name(t), value)),
-                        Var::Expression(v)
-                            if let Prefix::Name(t) = v.prefix()
-                                && let Value::Created { index: i, depth } =
-                                    self.resolve(&name(t))
-                                && v.suffixes().count() == 1
-                                && let Some(Suffix::Index(index)) = v.suffixes().next()
-                                && self.key(index).as_deref() == Some("Name") =>
-                        {
+                        Var::Expression(v) => {
+                            let Prefix::Name(t) = v.prefix() else {
+                                continue;
+                            };
+                            let Value::Created { index: i, depth } = self.resolve(&name(t)) else {
+                                continue;
+                            };
+                            let mut suffixes = v.suffixes();
+                            let Some(Suffix::Index(index)) = suffixes.next() else {
+                                continue;
+                            };
+                            if suffixes.next().is_some()
+                                || self.key(index).as_deref() != Some("Name")
+                            {
+                                continue;
+                            }
                             let creation = &mut self.facts.remotes[i];
                             if let Value::Text(new_name) = value
                                 && depth == self.scopes.len()
@@ -558,7 +566,8 @@ impl Visitor for Analyzer {
                     self.bind(id, value, false, line(stmt));
                 }
             }
-            Stmt::CompoundAssignment(a) if let Var::Name(t) = a.lhs() => {
+            Stmt::CompoundAssignment(a) => {
+                let Var::Name(t) = a.lhs() else { return };
                 self.bind(name(t), Value::unknown(), false, line(stmt))
             }
             _ => {}
