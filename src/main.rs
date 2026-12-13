@@ -1,6 +1,9 @@
+mod dashboard;
 mod mcp;
+mod playtest;
 mod plugin;
 mod recall;
+mod review;
 mod store;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -27,6 +30,11 @@ struct Args {
     query: Option<String>,
     limit: Option<usize>,
     offset: Option<usize>,
+    vote: Option<String>,
+    other: Option<String>,
+    report: Option<Value>,
+    #[serde(skip)]
+    expected_updated: Option<String>,
 }
 impl Args {
     fn id(&self) -> Result<&str> {
@@ -71,6 +79,21 @@ fn dispatch(root: &Path, command: &str, args: Value) -> Result<Value> {
             }))
         }
         "save" | "update" => store.write(&input, command == "update"),
+        "feedback" => store.feedback(
+            input.id()?,
+            input.vote.as_deref().context("Specify --vote")?,
+        ),
+        "link" | "unlink" => store.link(
+            input.id()?,
+            input.other.as_deref().context("Specify --other")?,
+            command == "unlink",
+        ),
+        "review" => review::analyze(&store, input.scope.as_deref()),
+        "consolidate" => review::consolidate(&store),
+        "learn" => playtest::learn(
+            &store,
+            input.report.context("Provide a Renium test report")?,
+        ),
         "get" => Ok(store.read(input.id()?)?.view(&store.root, 8000)),
         "delete" => store.delete(input.id()?),
         "list" | "context" | "search" => recall::recall(&store, command, &input),
@@ -122,6 +145,34 @@ fn cli() -> Command {
         )
         .arg(flag("json", "Print machine-readable JSON").global(true))
         .subcommand(Command::new("plugin").hide(true))
+        .subcommand(
+            Command::new("consolidate")
+                .about("Show duplicate entries grouped automatically in search and context"),
+        )
+        .subcommand(
+            Command::new("dashboard")
+                .about("Serve a local memory dashboard until interrupted")
+                .arg(
+                    Arg::new("scope")
+                        .long("scope")
+                        .value_parser(["project", "private", "global"]),
+                ),
+        )
+        .subcommand(Command::new("learn").about("Read a Renium test report as JSON from stdin"))
+        .subcommand(
+            Command::new("test")
+                .about("Run rbx test and learn from its result")
+                .arg(Arg::new("verify").long("verify").value_name("ID").help(
+                    "Vote helpful for this memory only when the targeted Renium check passes",
+                ))
+                .arg(
+                    Arg::new("flags")
+                        .last(true)
+                        .num_args(0..)
+                        .value_parser(clap::value_parser!(std::ffi::OsString))
+                        .help("Arguments after -- go to rbx test"),
+                ),
+        )
         .subcommand(Command::new("mcp").about("Serve memory tools over MCP stdio"))
         .subcommand(
             Command::new("delete")
@@ -141,6 +192,8 @@ fn cli() -> Command {
             }
             if p.name == "kind" {
                 arg = arg.value_parser(store::KINDS);
+            } else if p.name == "vote" {
+                arg = arg.value_parser(["helpful", "unhelpful", "reset"]);
             } else if p.name == "scope" {
                 arg = arg.value_parser(["project", "private", "global"]);
             }
@@ -149,7 +202,7 @@ fn cli() -> Command {
         if name == "init" {
             sub = sub.arg(flag(
                 "agents",
-                "Append usage instructions to AGENTS.md and CLAUDE.md",
+                "Install or refresh unmodified Braindead instructions in AGENTS.md and CLAUDE.md",
             ));
         }
         if matches!(name, "context" | "search" | "list") {
@@ -183,6 +236,7 @@ fn cli() -> Command {
 fn install_guides(root: &Path) -> Result<()> {
     use std::{fs, io::Write};
     const GUIDE: &str = include_str!("../docs/agent-instructions.md");
+    const OLD_GUIDE: &str = include_str!("../tests/fixtures/agent-v010.md");
     let mut pending = Vec::new();
     for name in ["AGENTS.md", "CLAUDE.md"] {
         let file = root.join(name);
@@ -190,17 +244,37 @@ fn install_guides(root: &Path) -> Result<()> {
             !file.is_symlink() && (!file.exists() || file.is_file()),
             "Refusing to edit linked or special file {name}"
         );
-        if file.try_exists()? && fs::read_to_string(&file)?.contains("<!-- braindead:memory -->") {
-            continue;
+        let contents = if file.try_exists()? {
+            fs::read_to_string(&file)?
+        } else {
+            String::new()
+        };
+        let next = if let Some(start) = contents.find("<!-- braindead:memory -->") {
+            // Replace only the original generated block. Preserve local customization.
+            let marker = "<!-- /braindead:memory -->";
+            let Some(end) = contents[start..].find(marker) else {
+                continue;
+            };
+            let end = start + end + marker.len();
+            if contents[start..end].replace("\r\n", "\n") != OLD_GUIDE.trim() {
+                continue;
+            }
+            format!("{}{}{}", &contents[..start], GUIDE.trim(), &contents[end..])
+        } else {
+            format!("{contents}\n\n{}\n", GUIDE.trim())
+        };
+        if next != contents {
+            pending.push((file, next));
         }
-        pending.push(file);
     }
-    for file in pending {
-        let mut out = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(file)?;
-        writeln!(out, "\n\n{}", GUIDE.trim())?;
+    for (file, next) in pending {
+        let mut tmp = tempfile::NamedTempFile::new_in(root)?;
+        tmp.write_all(next.as_bytes())?;
+        if file.try_exists()? {
+            tmp.as_file()
+                .set_permissions(fs::metadata(&file)?.permissions())?;
+        }
+        tmp.persist(file)?;
     }
     Ok(())
 }
@@ -215,6 +289,26 @@ fn execute() -> Result<ExitCode> {
         .get_one::<PathBuf>("root")
         .cloned()
         .unwrap_or(std::env::current_dir()?);
+    if name == "dashboard" {
+        dashboard::run(
+            &Store::open(&root, false)?,
+            sub.get_one::<String>("scope").map(String::as_str),
+        )?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if name == "test" {
+        let flags: Vec<_> = sub
+            .get_many::<std::ffi::OsString>("flags")
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
+        return playtest::run(
+            &Store::open(&root, false)?,
+            &flags,
+            sub.get_one::<String>("verify").map(String::as_str),
+        );
+    }
     if name == "mcp" {
         let project = Store::open(&root, false)?;
         tokio::runtime::Builder::new_multi_thread()
@@ -225,6 +319,22 @@ fn execute() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let mut input = json!({});
+    if name == "learn" {
+        use std::io::Read;
+        const MAX_REPORT: u64 = 8 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .lock()
+            .take(MAX_REPORT + 1)
+            .read_to_end(&mut bytes)?;
+        ensure!(
+            bytes.len() as u64 <= MAX_REPORT,
+            "Test report exceeds 8 MiB"
+        );
+        input["report"] =
+            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
+                .context("Expected a JSON test report on stdin")?;
+    }
     for arg in sub.ids() {
         let key = arg.as_str();
         match key {
@@ -256,6 +366,19 @@ fn execute() -> Result<ExitCode> {
             );
             if let Some(path) = v["path"].as_str() {
                 println!("  {path}  ({})", v["source_status"].as_str().unwrap());
+            }
+            if v["helpful"].as_u64().unwrap_or(0) > 0 || v["unhelpful"].as_u64().unwrap_or(0) > 0 {
+                println!("  {} helpful, {} unhelpful", v["helpful"], v["unhelpful"]);
+            }
+            if let Some(links) = v["links"].as_array().filter(|l| !l.is_empty()) {
+                println!(
+                    "  Related: {}",
+                    links
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
             }
             println!("  {}", v["text"].as_str().unwrap());
         }

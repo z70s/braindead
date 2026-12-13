@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "description": "Frozen held-out search cases. 'expected' lists note keys; any listed note counts as correct. Negatives expect no result.",
+  "dataset_version": "1",
+  "cases": [
+    {"id": "api-01", "category": "exact_api", "query": "UpdateAsync", "expected": ["datastore_budget"]},
+    {"id": "api-02", "category": "exact_api", "query": "ReserveServer", "expected": ["private_lobby"]},
+    {"id": "api-03", "category": "exact_api", "query": "FilterStringAsync", "expected": ["name_filtering"]},
+    {"id": "api-04", "category": "exact_api", "query": "SetNetworkOwner", "expected": ["vehicle_ownership"]},
+    {"id": "api-05", "category": "exact_api", "query": "GetInstanceAddedSignal", "expected": ["door_tags"]},
+    {"id": "api-06", "category": "exact_api", "query": "BindToRenderStep", "expected": ["camera_renderstep"]},
+    {"id": "api-07", "category": "exact_api", "query": "ProcessReceipt", "expected": ["receipt_idempotent"]},
+    {"id": "api-08", "category": "exact_api", "query": "GetSortedAsync", "expected": ["weekly_leaderboard"]},
+
+    {"id": "en-01", "category": "english_paraphrase", "query": "players lose progress when two servers open the same save at once", "expected": ["session_lock"]},
+    {"id": "en-02", "category": "english_paraphrase", "query": "clients can send forged buy amounts", "expected": ["remote_validation"]},
+    {"id": "en-03", "category": "english_paraphrase", "query": "server hangs waiting for a player who disconnected mid request", "expected": ["invokeclient_hang"]},
+    {"id": "en-04", "category": "english_paraphrase", "query": "character walks into a wall instead of climbing steps", "expected": ["npc_stairs"]},
+    {"id": "en-05", "category": "english_paraphrase", "query": "map pieces pop in late and break join scripts", "expected": ["streaming_waitforchild"]},
+    {"id": "en-06", "category": "english_paraphrase", "query": "vehicle jitters between server and driver control", "expected": ["vehicle_ownership"]},
+    {"id": "en-07", "category": "english_paraphrase", "query": "framerate collapse on mobile because of dynamic shadows", "expected": ["light_shadows"]},
+    {"id": "en-08", "category": "english_paraphrase", "query": "paid item delivered twice after the server crashed", "expected": ["receipt_idempotent"]},
+
+    {"id": "de-01", "category": "german_natural", "query": "Spielerdaten werden nicht gespeichert, weil die Anfragen gedrosselt werden", "expected": ["datastore_budget"]},
+    {"id": "de-02", "category": "german_natural", "query": "Wie verhindere ich, dass Cheater ihre Geschwindigkeit manipulieren?", "expected": ["speed_check"]},
+    {"id": "de-03", "category": "german_natural", "query": "Private Lobby für Freunde erstellen", "expected": ["private_lobby"]},
+    {"id": "de-04", "category": "german_natural", "query": "Warteschlange für Matchmaking mit ablaufenden Einträgen", "expected": ["memorystore_queue"]},
+    {"id": "de-05", "category": "german_natural", "query": "Türen mit Markierungen statt eigener Skripte verbinden", "expected": ["door_tags"]},
+    {"id": "de-06", "category": "german_natural", "query": "Typprüfung im strengen Modus für gemeinsame Module", "expected": ["luau_strict"]},
+    {"id": "de-07", "category": "german_natural", "query": "Ruckler beim ersten Abspielen einer Animation", "expected": ["anim_preload"]},
+    {"id": "de-08", "category": "german_natural", "query": "Welche Ersatzfunktionen gibt es für das veraltete wait und spawn?", "expected": ["task_library"]},
+
+    {"id": "neg-01", "category": "negative", "variant": "unrelated", "query": "Kubernetes ingress controller TLS certificate renewal", "expected": []},
+    {"id": "neg-02", "category": "negative", "variant": "unrelated", "query": "chocolate chip cookie recipe with brown butter", "expected": []},
+    {"id": "neg-03", "category": "negative", "variant": "unrelated", "query": "Wie wird das Wetter morgen in Hamburg?", "expected": []},
+    {"id": "neg-04", "category": "negative", "variant": "unrelated", "query": "PostgreSQL autovacuum tuning for large tables", "expected": []},
+    {"id": "neg-05", "category": "negative", "variant": "unrelated", "query": "Bundesliga Tabelle Spieltag Ergebnisse", "expected": []},
+    {"id": "neg-06", "category": "negative", "variant": "near_domain", "query": "terrain water generation with perlin noise", "expected": []}
+  ]
+}

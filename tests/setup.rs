@@ -58,6 +58,28 @@ fn agent_setup_preserves_renium_instructions_and_appends_once() {
 }
 
 #[test]
+fn upgrades_original_agent_block_and_preserves_custom_guides() {
+    let workspace = Workspace::new();
+    let game = workspace.game("Upgrade");
+    let old = include_str!("fixtures/agent-v010.md");
+    let customized = old.replace("Braindead memory", "Personal notes");
+    fs::write(game.join("AGENTS.md"), format!("keep me\n{old}keep me too")).unwrap();
+    fs::write(game.join("CLAUDE.md"), &customized).unwrap();
+    workspace.cli(&game, &["init", "--agents"]);
+    assert_eq!(
+        fs::read_to_string(game.join("AGENTS.md")).unwrap(),
+        format!(
+            "keep me\n{}\nkeep me too",
+            include_str!("../docs/agent-instructions.md").trim()
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(game.join("CLAUDE.md")).unwrap(),
+        customized
+    );
+}
+
+#[test]
 fn nearest_renium_game_takes_precedence_over_a_shared_git_root() {
     let workspace = Workspace::new();
     let first = workspace.game("A");

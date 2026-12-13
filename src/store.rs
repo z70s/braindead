@@ -2,6 +2,7 @@ use anyhow::{Context, Result, bail, ensure};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -20,6 +21,11 @@ pub const KINDS: [&str; 7] = [
     "knowledge",
 ];
 const MAX_FILE: u64 = 128 * 1024;
+const MAX_LINKS: usize = 32;
+
+fn zero(count: &u32) -> bool {
+    *count == 0
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -37,6 +43,12 @@ pub struct Entry {
     digest: Option<String>,
     created: String,
     pub updated: String,
+    #[serde(default, skip_serializing_if = "zero")]
+    pub helpful: u32,
+    #[serde(default, skip_serializing_if = "zero")]
+    pub unhelpful: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
 }
 
 fn validate_path(path: &str) -> Result<()> {
@@ -128,6 +140,18 @@ impl Entry {
             check_string(tag, "tag", 64, false)?;
         }
         ensure!(
+            self.links.len() <= MAX_LINKS,
+            "Use at most {MAX_LINKS} links per memory"
+        );
+        let mut seen = HashSet::new();
+        for id in &self.links {
+            ensure!(
+                scope_of(id)? == self.scope && id != &self.id,
+                "Invalid memory link"
+            );
+            ensure!(seen.insert(id), "Duplicate memory link");
+        }
+        ensure!(
             self.path.is_some() == self.digest.is_some(),
             "Linked file and fingerprint must appear together"
         );
@@ -165,6 +189,10 @@ impl Entry {
     pub fn view(&self, root: &Path, max: usize) -> Value {
         let mut v = json!(self);
         v.as_object_mut().unwrap().remove("digest");
+        // Keep the view stable even when optional fields are absent on disk.
+        v["helpful"] = json!(self.helpful);
+        v["unhelpful"] = json!(self.unhelpful);
+        v["links"] = json!(self.links);
         v["source_status"] = json!(self.status(root));
         if self.text.chars().count() > max {
             v["text"] = json!(format!(
@@ -401,6 +429,15 @@ impl Store {
             }
         }
         entries.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
+        // All links stay in one scope, so a scoped scan has all possible targets.
+        let present: HashSet<_> = entries.iter().map(|e| &e.id).collect();
+        for e in &entries {
+            for other in &e.links {
+                if !present.contains(other) {
+                    warnings.push(format!("Dangling link from {} to {other}", e.id));
+                }
+            }
+        }
         Ok((entries, warnings))
     }
 
@@ -433,7 +470,15 @@ impl Store {
                     || input.kind.is_some(),
                 "Specify a field to update"
             );
-            self.read(input.id()?)?
+            let current = self.read(input.id()?)?;
+            ensure!(
+                input
+                    .expected_updated
+                    .as_ref()
+                    .is_none_or(|t| t == &current.updated),
+                "The memory changed during this edit. Reload before saving."
+            );
+            current
         } else {
             let prefix = match scope {
                 "project" => "p",
@@ -456,9 +501,25 @@ impl Store {
                 digest: None,
                 created: now(),
                 updated: now(),
+                helpful: 0,
+                unhelpful: 0,
+                links: Vec::new(),
             }
         };
+        let voted = (e.helpful != 0 || e.unhelpful != 0).then(|| e.clone());
         e.edit(&self.root, input)?;
+        // Votes describe the claim and supporting evidence. Retagging it
+        // leaves both unchanged, even if the agent resends all fields.
+        if voted.is_some_and(|old| {
+            old.title != e.title
+                || old.text != e.text
+                || old.kind != e.kind
+                || old.path != e.path
+                || old.digest != e.digest
+        }) {
+            e.helpful = 0;
+            e.unhelpful = 0;
+        }
         if !update {
             let (existing, _) = self.all(Some(scope))?;
             if let Some(old) = existing.iter().find(|old| {
@@ -474,15 +535,85 @@ impl Store {
                 return Ok(v);
             }
         }
+        Self::persist(&dir, &e, update)?;
+        Ok(e.view(&self.root, 500))
+    }
+
+    // The caller holds this scope's lock across read, mutation and replacement.
+    fn persist(dir: &Path, e: &Entry, update: bool) -> Result<()> {
         let path = dir.join(format!("{}.json", e.id));
-        let mut tmp = NamedTempFile::new_in(&dir)?;
-        serde_json::to_writer_pretty(tmp.as_file_mut(), &e)?;
+        let mut tmp = NamedTempFile::new_in(dir)?;
+        serde_json::to_writer_pretty(tmp.as_file_mut(), e)?;
         writeln!(tmp)?;
         tmp.as_file().sync_all()?;
         if update {
             tmp.persist(path)?;
         } else {
             tmp.persist_noclobber(path)?;
+        }
+        Ok(())
+    }
+
+    pub fn feedback(&self, id: &str, vote: &str) -> Result<Value> {
+        self.record_vote(id, vote, None)
+    }
+
+    pub fn feedback_if_current(&self, before: &Entry) -> Result<Value> {
+        self.record_vote(&before.id, "helpful", Some(before))
+    }
+
+    fn record_vote(&self, id: &str, vote: &str, before: Option<&Entry>) -> Result<Value> {
+        let dir = self.dir(scope_of(id)?)?;
+        let _lock = lock(&dir)?;
+        let mut e = self.read(id)?;
+        if let Some(old) = before {
+            ensure!(
+                old.updated == e.updated
+                    && old.title == e.title
+                    && old.text == e.text
+                    && old.kind == e.kind
+                    && old.path == e.path
+                    && old.digest == e.digest
+                    && matches!(e.status(&self.root), "unlinked" | "unchanged"),
+                "Memory or linked source changed during the test. Verify again before rating."
+            );
+        }
+        match vote {
+            "helpful" => e.helpful = e.helpful.saturating_add(1),
+            "unhelpful" => e.unhelpful = e.unhelpful.saturating_add(1),
+            "reset" => (e.helpful, e.unhelpful) = (0, 0),
+            _ => bail!("Choose helpful, unhelpful or reset"),
+        }
+        Self::persist(&dir, &e, true)?;
+        Ok(e.view(&self.root, 500))
+    }
+
+    pub fn link(&self, id: &str, other: &str, remove: bool) -> Result<Value> {
+        let scope = scope_of(id)?;
+        ensure!(id != other, "A memory cannot link to itself");
+        ensure!(
+            scope_of(other)? == scope,
+            "Links must stay within one scope"
+        );
+        let dir = self.dir(scope)?;
+        let _lock = lock(&dir)?;
+        let mut e = self.read(id)?;
+        let before = e.links.len();
+        if remove {
+            // Deleting a target must not prevent cleaning up its incoming links.
+            e.links.retain(|target| target != other);
+        } else {
+            self.read(other)?;
+            if !e.links.iter().any(|target| target == other) {
+                ensure!(
+                    before < MAX_LINKS,
+                    "Use at most {MAX_LINKS} links per memory"
+                );
+                e.links.push(other.to_owned());
+            }
+        }
+        if before != e.links.len() {
+            Self::persist(&dir, &e, true)?;
         }
         Ok(e.view(&self.root, 500))
     }

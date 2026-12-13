@@ -104,10 +104,18 @@ fn run_server(game: &Path, home: &Path, modern: bool, test: impl FnOnce(&mut Cal
     }
     let list = request("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 5);
-    for name in ["context", "search", "save", "update", "get"] {
+    let expected = [
+        "context", "search", "save", "update", "get", "link", "unlink", "feedback", "review",
+        "learn",
+    ];
+    assert_eq!(tools.len(), expected.len());
+    for name in expected {
         assert!(tools.iter().any(|tool| tool["name"] == name));
     }
+    let learn = tools.iter().find(|t| t["name"] == "learn").unwrap();
+    let fields = &learn["inputSchema"]["properties"];
+    assert_eq!(fields.as_object().unwrap().len(), 1);
+    assert_eq!(fields["report"]["type"], "object");
 
     test(&mut |name, args| request("tools/call", json!({"name":name, "arguments":args})));
     drop(input);
@@ -145,8 +153,78 @@ fn global_memory_works_without_initializing_or_writing_to_the_game() {
         );
         let hits = call("search", json!({"query":"Shop"}));
         assert_eq!(hits["structuredContent"]["total"], 0, "{hits}");
+        for (op, args) in [
+            ("context", json!({"scope":"project"})),
+            ("search", json!({"scope":"private","query":"Shop"})),
+            ("review", json!({"scope":"private"})),
+            ("learn", json!({"report":{"ok":true}})),
+        ] {
+            let denied = call(op, args);
+            assert_eq!(denied["isError"], true, "{op}: {denied}");
+        }
     });
     assert_eq!(game.path().read_dir().unwrap().count(), 0);
+}
+
+#[test]
+fn learn_accepts_an_existing_renium_report_and_keeps_its_summary_private() {
+    let game = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    with_server(game.path(), home.path(), false, |call| {
+        let denied = call("learn", json!({"report":{"command":"rbx test"}}));
+        assert_eq!(denied["isError"], true, "{denied}");
+        let learned = call("learn", json!({"report":{"ok":true}}));
+        assert_eq!(learned["isError"], false, "{learned}");
+        let result = &learned["structuredContent"];
+        assert_eq!(result["outcome"], "passed");
+        assert_eq!(result["summary"]["scope"], "private");
+        let id = result["summary"]["id"].as_str().unwrap();
+        let detail = call("get", json!({"id":id}));
+        assert_eq!(detail["structuredContent"]["kind"], "playtest", "{detail}");
+        let shared = call("context", json!({"scope":"project"}));
+        assert_eq!(shared["structuredContent"]["total"], 0, "{shared}");
+    });
+}
+
+#[test]
+fn scoped_feedback_and_links_never_expand_to_personal_notes() {
+    let game = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    with_server(game.path(), home.path(), true, |call| {
+        let mut save = |scope: &str, title: &str| {
+            let result = call(
+                "save",
+                json!({"kind":"decision","scope":scope,"title":title,"text":"Verify shop receipts."}),
+            );
+            assert_eq!(result["isError"], false, "{result}");
+            result["structuredContent"]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let a = save("project", "Shop receipts");
+        let b = save("project", "Shop replay");
+        let secret = save("private", "Personal testing notes");
+        let voted = call("feedback", json!({"id":a,"vote":"helpful"}));
+        assert_eq!(voted["structuredContent"]["helpful"], 1, "{voted}");
+        let linked = call("link", json!({"id":a,"other":b}));
+        assert_eq!(linked["structuredContent"]["links"], json!([b]), "{linked}");
+        let denied = call("link", json!({"id":a,"other":secret}));
+        assert_eq!(denied["isError"], true, "{denied}");
+        let filtered = call("search", json!({"scope":"private","query":"shop"}));
+        assert_eq!(filtered["structuredContent"]["total"], 1, "{filtered}");
+        assert_eq!(filtered["structuredContent"]["results"][0]["id"], secret);
+        for op in ["context", "review"] {
+            let response = call(op, json!({"scope":"project"}));
+            assert_eq!(response["isError"], false, "{response}");
+            let output = response.to_string();
+            assert!(!output.contains(&secret) && !output.contains("Personal testing notes"));
+        }
+        let undone = call("unlink", json!({"id":a,"other":b}));
+        assert_eq!(undone["structuredContent"]["links"], json!([]), "{undone}");
+        let reset = call("feedback", json!({"id":a,"vote":"reset"}));
+        assert_eq!(reset["structuredContent"]["helpful"], 0, "{reset}");
+    });
 }
 
 fn round_trip(call: &mut Call<'_>) {

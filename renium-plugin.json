@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "braindead",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Remember decisions, fixes and playtests across Roblox development sessions.",
   "executable": {
     "windows": ["braindead.exe", "plugin"],
@@ -60,6 +60,33 @@
       "description": "Browse recent memories.",
       "arguments": [
         {"name": "limit", "type": "integer", "description": "Maximum entries."}
+      ]
+    },
+    "feedback": {
+      "description": "Rate a memory after testing it, or reset its vote counters.",
+      "arguments": [
+        {"name": "id", "type": "string", "required": true, "description": "Memory ID."},
+        {"name": "vote", "type": "string", "required": true, "description": "helpful, unhelpful or reset."}
+      ]
+    },
+    "link": {
+      "description": "Add a one-way reference between memories in the same scope.",
+      "arguments": [
+        {"name": "id", "type": "string", "required": true, "description": "Source memory ID."},
+        {"name": "other", "type": "string", "required": true, "description": "Referenced memory ID."}
+      ]
+    },
+    "unlink": {
+      "description": "Remove a reference without deleting either memory.",
+      "arguments": [
+        {"name": "id", "type": "string", "required": true, "description": "Source memory ID."},
+        {"name": "other", "type": "string", "required": true, "description": "Referenced memory ID."}
+      ]
+    },
+    "review": {
+      "description": "Check for conflicting advice, duplicates, stale files and broken links.",
+      "arguments": [
+        {"name": "scope", "type": "string", "description": "Restrict review to global, project or private."}
       ]
     },
     "doctor": {

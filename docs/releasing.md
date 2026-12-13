@@ -83,7 +83,7 @@ cargo build --release --locked
 python scripts/package.py                 # host binary from target/release -> dist/
 python scripts/package.py --target aarch64-apple-darwin   # reads target/<triple>/release
 python scripts/package.py --binary path/to/braindead --target x86_64-unknown-linux-musl
-python scripts/package.py --verify-only --tag v0.1.0      # only check versions
+python scripts/package.py --verify-only --tag v0.2.0      # only check versions
 ```
 
 Use `--out DIR` to change the output directory from `dist/`, `--root DIR`

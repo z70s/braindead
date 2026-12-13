@@ -1,8 +1,8 @@
 ==============================================================================
-THIRD-PARTY SOFTWARE NOTICES FOR BRAINDEAD 0.1.0
+THIRD-PARTY SOFTWARE NOTICES FOR BRAINDEAD 0.2.0
 ==============================================================================
 
-Braindead 0.1.0 is licensed under the Apache License, Version 2.0 (see the
+Braindead 0.2.0 is licensed under the Apache License, Version 2.0 (see the
 LICENSE file). It is built from the third-party Rust crates listed below.
 Each crate remains under its own license; the license, copyright and
 notice files shipped with each crate are reproduced in part 4 and are
@@ -810,7 +810,7 @@ zmij 1.0.23
 
 option-ext 0.2.0 (MPL-2.0)
 
-    Braindead 0.1.0 contains option-ext 0.2.0 without modification. The Source
+    Braindead 0.2.0 contains option-ext 0.2.0 without modification. The Source
     Code Form of this exact version, as published on crates.io, is
     available at:
 

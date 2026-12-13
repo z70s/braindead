@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.2.0
+
+### Added
+
+- Offline search with English and German Roblox concepts, identifier matching,
+  scope-specific word associations and JSON match explanations.
+- `feedback` to rate observed results and `link` / `unlink` to connect memories
+  within a scope. Substantive changes clear votes.
+- Read-only `review` suggestions for conflicts, duplicates, stale entries and
+  broken links. `consolidate` reports duplicate groups.
+- A local `dashboard` with scope filters, a graph of linked notes and an editor
+  for existing titles and text.
+- `braindead test -- [flags]` to wrap a Renium test and `braindead learn` to
+  import an existing report. Both save a private summary and can add
+  predefined global troubleshooting suggestions.
+- Optional `braindead test --verify ID -- [flags]` records one helpful vote
+  when the run exits successfully with a passing report and a matched wait.
+  The selected memory and any linked source must still match. Imported
+  reports and result values alone never earn votes.
+- MCP tools for feedback, linking, unlinking, review and report import. MCP
+  context and search accept a scope filter. Renium gains feedback, links
+  and review.
+
+### Changed
+
+- Context and search group duplicate results while keeping the original
+  files. Use `list` to inspect them individually.
+- `init --agents` updates the original 0.1.0 instruction block and leaves
+  customized instructions intact.
+- Version 0.2.0 reads existing memories. Upgrade every client sharing a store
+  before adding votes or links. Version 0.1.0 rejects those annotated entries.
+
 ## 0.1.0
 
 First release.

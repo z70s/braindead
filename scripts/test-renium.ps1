@@ -71,6 +71,51 @@ try {
             throw 'Game B should see only the global entry from Game A.'
         }
         Write-Output 'Passed Renium plugin installation, project selection, storage isolation and CLI interoperability.'
+
+        $vote = Invoke-SmokeJson $rbx ($selected + @('feedback', '--id', $team.id, '--vote', 'helpful'))
+        $rated = Invoke-SmokeJson $cli @('--root', $first, '--json', 'get', '--id', $team.id)
+        if ($vote.helpful -ne 1 -or $rated.helpful -ne 1 -or $rated.unhelpful -ne 0) {
+            throw 'Feedback from the plugin did not persist in Game A.'
+        }
+
+        # Feed a synthetic Renium report directly to the CLI. No Studio session is needed.
+        $report = '{"ok":false,"consoleErrors":{"server":{"entries":[{"message":"DataStore request throttled for SmokeProfile975331","playerId":817263548}]}}}'
+        $output = $report | & $cli --root $first --json learn
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to import the synthetic playtest report.' }
+        $learned = ConvertFrom-Json -InputObject ($output -join "`n")
+        if ($learned.outcome -ne 'failed' -or $learned.lessons.Count -ne 1) {
+            throw 'Expected a failed playtest and one inferred lesson.'
+        }
+        $summary = Invoke-SmokeJson $rbx ($selected + @('get', '--id', $learned.summary.id))
+        if ($summary.scope -ne 'private' -or $summary.kind -ne 'playtest') {
+            throw 'The playtest summary should stay private to Game A.'
+        }
+        $linkArgs = @('--id', $local.id, '--other', $summary.id)
+        $linked = Invoke-SmokeJson $rbx ($selected + 'link' + $linkArgs)
+        $review = Invoke-SmokeJson $rbx ($selected + @('review', '--scope', 'private'))
+        if ($linked.links.Count -ne 1 -or $linked.links[0] -ne $summary.id -or
+            $review.summary.entries -ne 2 -or $review.summary.dangling -ne 0) {
+            throw 'Expected a valid link between the two private memories in Game A.'
+        }
+        $unlinked = Invoke-SmokeJson $rbx ($selected + 'unlink' + $linkArgs)
+        $after = Invoke-SmokeJson $cli @('--root', $first, '--json', 'get', '--id', $local.id)
+        if ($unlinked.links.Count -ne 0 -or $after.links.Count -ne 0) {
+            throw 'Unlink did not remove the reference in Game A.'
+        }
+
+        $hits = Invoke-SmokeJson $rbx @('braindead', 'search', '--query', 'DataStore')
+        if ($hits.total -ne 1 -or $hits.results[0].id -ne $learned.lessons[0].id -or
+            $hits.results[0].scope -ne 'global' -or $hits.results[0].kind -ne 'knowledge' -or
+            $hits.results[0].tags -notcontains 'inferred' -or $hits.results[0].text -notmatch 'Unverified') {
+            throw 'Game B should find only the inferred DataStore advice and no private playtest summary.'
+        }
+        $stores = @($env:BRAINDEAD_HOME, (Join-Path $first '.braindead'), (Join-Path $second '.braindead'))
+        foreach ($file in Get-ChildItem -LiteralPath $stores -File -Recurse -Filter '*.json') {
+            if ([System.IO.File]::ReadAllText($file.FullName) -match 'SmokeProfile975331|817263548') {
+                throw 'A raw identifier from the playtest report was persisted.'
+            }
+        }
+        Write-Output 'Passed feedback, links, private review and cross-game playtest learning without raw identifiers.'
     } finally {
         Pop-Location
     }

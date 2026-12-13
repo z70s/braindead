@@ -1,0 +1,173 @@
+{
+  "dataset_version": "holdout-1",
+  "notes": [
+    {
+      "key": "arrival",
+      "kind": "rule",
+      "title": "Stream the landing zone before moving the character",
+      "text": "The destination can be far outside the loaded region. Call Player:RequestStreamAroundAsync with a finite timeout and keep the loading overlay until the landing pad is present on the client.",
+      "tags": "streaming,travel,spawn"
+    },
+    {
+      "key": "daily",
+      "kind": "fix",
+      "title": "Use a shared clock for the daily reward countdown",
+      "text": "The client display drifted when players adjusted the device clock. Compute the time left from the server deadline and Workspace:GetServerTimeNow(). The server still checks eligibility when the reward is claimed.",
+      "tags": "time,rewards,clock"
+    },
+    {
+      "key": "shop-preview",
+      "kind": "decision",
+      "title": "Fit the shop preview camera to the whole model",
+      "text": "Use Model:GetBoundingBox() on the preview clone. Frame the returned center and size with a small margin so hats with an offset handle stay inside the ViewportFrame.",
+      "tags": "viewport,accessories,camera"
+    },
+    {
+      "key": "badge",
+      "kind": "rule",
+      "title": "Check first-win badge ownership on the server",
+      "text": "Wrap BadgeService:UserHasBadgeAsync in pcall. A failed request means ownership is unknown. Retry later instead of immediately showing the award animation.",
+      "tags": "badges,first-win,ownership"
+    },
+    {
+      "key": "harvest",
+      "kind": "fix",
+      "title": "Time the harvest effect to the tool swing",
+      "text": "Connect AnimationTrack:GetMarkerReachedSignal to the Impact marker before playing the animation. Spawn leaf particles there so they stay aligned when playback speed changes.",
+      "tags": "animation,markers,particles"
+    },
+    {
+      "key": "language",
+      "kind": "decision",
+      "title": "Load translations without blocking the lobby",
+      "text": "Request LocalizationService:GetTranslatorForPlayerAsync in a separate task with error handling. Use the source string while it loads, then refresh visible labels when the translator arrives.",
+      "tags": "localization,translation,lobby"
+    },
+    {
+      "key": "guest",
+      "kind": "fix",
+      "title": "Restore matchmaking controls after a rejected transfer",
+      "text": "Listen for TeleportService.TeleportInitFailed. If the event belongs to the active travel request, clear the busy state and offer the affected player a retry.",
+      "tags": "teleport,matchmaking,lobby"
+    },
+    {
+      "key": "placement",
+      "kind": "rule",
+      "title": "Check furniture overlap before placing a chair",
+      "text": "Use Workspace:GetPartBoundsInBox with OverlapParams to exclude the preview model and floor. Repeat the check against the proposed transform on the server before accepting the build.",
+      "tags": "building,placement,overlap"
+    },
+    {
+      "key": "respawn",
+      "kind": "fix",
+      "title": "Rebind the spectator camera on character replacement",
+      "text": "The death screen left CurrentCamera pointing at the old Humanoid. On CharacterAdded set CameraSubject to the new Humanoid and restore the usual camera mode.",
+      "tags": "camera,respawn,spectating"
+    },
+    {
+      "key": "mobile",
+      "kind": "fix",
+      "title": "Respect the device safe area for the currency bar",
+      "text": "Keep the coin counter in a ScreenGui using device-safe insets. Put decorative full-screen art in a separate layer so it can still extend behind a phone notch.",
+      "tags": "mobile,hud,insets"
+    },
+    {
+      "key": "stack",
+      "kind": "fix",
+      "title": "Disconnect old inventory listeners before rebuilding slots",
+      "text": "Each backpack refresh added another Activated callback to the same button. Dispose of the previous RBXScriptConnection before wiring the item again to prevent duplicate equip requests.",
+      "tags": "inventory,events,cleanup"
+    },
+    {
+      "key": "records",
+      "kind": "decision",
+      "title": "Rank race finish times in integer milliseconds",
+      "text": "Convert the duration to a rounded whole number before saving to OrderedDataStore. Read the leaderboard in ascending order and convert back to seconds for display.",
+      "tags": "race,leaderboard,precision"
+    },
+    {
+      "key": "music",
+      "kind": "decision",
+      "title": "Give the soundtrack an independent volume control",
+      "text": "Assign all background tracks to a Music SoundGroup. Adjust only its Volume when the player mutes songs, keeping footsteps and interface effects audible.",
+      "tags": "audio,music,settings"
+    },
+    {
+      "key": "lift",
+      "kind": "fix",
+      "title": "Count occupants of the elevator by character",
+      "text": "A single avatar can touch the trigger with multiple body parts. Resolve each contact to a player and deduplicate by UserId before deciding whether the cabin is full.",
+      "tags": "elevator,touched,capacity"
+    },
+    {
+      "key": "durable",
+      "kind": "fix",
+      "title": "Flush unsaved profiles when the server shuts down",
+      "text": "BindToClose waits for pending writes. Reuse the save operation already in flight from PlayerRemoving and finish the other players' saves concurrently within the shutdown window.",
+      "tags": "persistence,shutdown,saving"
+    },
+    {
+      "key": "bots",
+      "kind": "fix",
+      "title": "Recalculate the NPC route for obstacles ahead",
+      "text": "Watch Path.Blocked while following the waypoints. If the blocked index is still ahead of the guard, compute a fresh path to the target and disconnect the obsolete listener.",
+      "tags": "pathfinding,navigation,npc"
+    },
+    {
+      "key": "pet",
+      "kind": "rule",
+      "title": "Prevent companion pets from pushing characters",
+      "text": "Use separate collision groups for avatar parts and pet parts. Disable collisions between those groups and apply the pet group to accessories added after spawn.",
+      "tags": "pets,collision,physics"
+    },
+    {
+      "key": "jump",
+      "kind": "fix",
+      "title": "Add a short grace period for jumping off ledges",
+      "text": "Track the last grounded instant. Accept a jump for a fraction of a second after walking off the platform and consume the allowance on use to avoid an extra midair jump.",
+      "tags": "jump,movement,coyote-time"
+    },
+    {
+      "key": "chest",
+      "kind": "rule",
+      "title": "Validate treasure chest interaction distance",
+      "text": "Before awarding loot from a ProximityPrompt, check the distance from the player's root part to the chest on the server. Reject interactions beyond the allowed range.",
+      "tags": "prompt,loot,distance"
+    },
+    {
+      "key": "credits",
+      "kind": "fix",
+      "title": "Extend the scrolling region when the player list grows",
+      "text": "The last names were clipped in a crowded lobby. Let the ScrollingFrame derive its vertical canvas size from the UIListLayout content and leave space for the bottom padding.",
+      "tags": "ui,scrolling,roster"
+    },
+    {
+      "key": "lifted",
+      "kind": "fix",
+      "title": "Return input focus to the game after closing a text field",
+      "text": "When closing the rename dialog, release focus on the active TextBox before hiding its parent. Otherwise keyboard movement is still consumed by the invisible editor.",
+      "tags": "keyboard,focus,dialog"
+    },
+    {
+      "key": "fade",
+      "kind": "decision",
+      "title": "Fade solid scenery between the camera and the avatar",
+      "text": "Use LocalTransparencyModifier on obstructing walls for the local viewer. Restore the original values once those parts no longer hide the character.",
+      "tags": "camera,occlusion,visibility"
+    },
+    {
+      "key": "boat",
+      "kind": "fix",
+      "title": "Assign boat simulation to the active driver",
+      "text": "The pilot saw steering jitter when a passenger owned the vehicle assembly. Transfer network ownership of the unanchored hull to the driver on seat changes and restore automatic ownership on exit.",
+      "tags": "vehicle,boat,ownership"
+    },
+    {
+      "key": "weather",
+      "kind": "decision",
+      "title": "Disable rain particles under a roof",
+      "text": "Cast a vertical ray above the character and exclude its own model. Pause the local rain emitter while the ray hits overhead shelter, then resume it once the player is outdoors.",
+      "tags": "weather,rain,raycast"
+    }
+  ]
+}
