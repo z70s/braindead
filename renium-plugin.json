@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "name": "braindead",
+  "version": "0.1.0",
+  "description": "Remember decisions, fixes and playtests across Roblox development sessions.",
+  "executable": {
+    "windows": ["braindead.exe", "plugin"],
+    "macos": ["braindead", "plugin"],
+    "linux": ["braindead", "plugin"]
+  },
+  "guide": "AGENTS.md",
+  "permissions": [],
+  "commands": {
+    "init": {
+      "description": "Set up Braindead in this project."
+    },
+    "context": {
+      "description": "Start a session with relevant project and personal knowledge.",
+      "arguments": [
+        {"name": "query", "type": "string", "description": "Current task, feature or Roblox instance."},
+        {"name": "limit", "type": "integer", "description": "Maximum entries."}
+      ]
+    },
+    "search": {
+      "description": "Find memories by topic.",
+      "arguments": [
+        {"name": "query", "type": "string", "required": true, "description": "Keywords to match."},
+        {"name": "limit", "type": "integer", "description": "Maximum entries."}
+      ]
+    },
+    "get": {
+      "description": "Read one complete memory.",
+      "arguments": [
+        {"name": "id", "type": "string", "required": true, "description": "Memory ID."}
+      ]
+    },
+    "save": {
+      "description": "Record a specific finding or handoff.",
+      "arguments": [
+        {"name": "title", "type": "string", "required": true, "description": "Short searchable title."},
+        {"name": "text", "type": "string", "required": true, "description": "Finding, evidence and next step."},
+        {"name": "kind", "type": "string", "required": true, "description": "decision, fix, playtest, handoff, task, rule or knowledge."},
+        {"name": "scope", "type": "string", "description": "Override the default with global (local across games), project (Git) or private (local to this game). Unlinked knowledge, rule and fix default to global. Everything else defaults to project."},
+        {"name": "tags", "type": "string", "description": "Comma-separated topics."},
+        {"name": "path", "type": "string", "description": "Project-relative file to monitor for changes."}
+      ]
+    },
+    "update": {
+      "description": "Revise an existing memory by ID.",
+      "arguments": [
+        {"name": "id", "type": "string", "required": true, "description": "Memory ID."},
+        {"name": "title", "type": "string", "description": "Replacement title."},
+        {"name": "text", "type": "string", "description": "Replacement text."},
+        {"name": "kind", "type": "string", "description": "decision, fix, playtest, handoff, task, rule or knowledge."},
+        {"name": "tags", "type": "string", "description": "Replacement comma-separated topics."},
+        {"name": "path", "type": "string", "description": "Project-relative file to monitor after verification."}
+      ]
+    },
+    "list": {
+      "description": "Browse recent memories.",
+      "arguments": [
+        {"name": "limit", "type": "integer", "description": "Maximum entries."}
+      ]
+    },
+    "doctor": {
+      "description": "Check the project's memory setup."
+    }
+  }
+}

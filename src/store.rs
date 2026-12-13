@@ -1,0 +1,497 @@
+use anyhow::{Context, Result, bail, ensure};
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+use tempfile::NamedTempFile;
+
+use crate::Args;
+
+const SCOPES: [&str; 3] = ["project", "private", "global"];
+pub const KINDS: [&str; 7] = [
+    "decision",
+    "fix",
+    "playtest",
+    "handoff",
+    "task",
+    "rule",
+    "knowledge",
+];
+const MAX_FILE: u64 = 128 * 1024;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    schema: u8,
+    pub id: String,
+    pub scope: String,
+    pub kind: String,
+    pub title: String,
+    pub text: String,
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    digest: Option<String>,
+    created: String,
+    pub updated: String,
+}
+
+fn validate_path(path: &str) -> Result<()> {
+    ensure!(
+        !path.is_empty()
+            && path.len() <= 512
+            && !path.contains([':', '\\'])
+            && path.split('/').all(|c| !matches!(c, "" | "." | "..")
+                && !c.eq_ignore_ascii_case(".git")
+                && !c.eq_ignore_ascii_case(".braindead"))
+            && Path::new(path)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_))),
+        "Use a project-relative file path without '..'"
+    );
+    Ok(())
+}
+
+fn file_digest(root: &Path, path: &str) -> Result<String> {
+    validate_path(path)?;
+    let source = root
+        .join(path)
+        .canonicalize()
+        .context("Linked file unavailable")?;
+    ensure!(
+        source.starts_with(root) && source.is_file(),
+        "Linked file must be inside this project"
+    );
+    // A symlink can resolve to metadata even if its own name looks like a script.
+    let relative = source
+        .strip_prefix(root)?
+        .to_str()
+        .context("Expected a UTF-8 path")?;
+    validate_path(&relative.replace('\\', "/"))?;
+    let mut data = Vec::new();
+    const MAX: u64 = 16 * 1024 * 1024;
+    File::open(source)?.take(MAX + 1).read_to_end(&mut data)?;
+    ensure!(data.len() as u64 <= MAX, "Linked file exceeds 16 MiB");
+    let hash = match std::str::from_utf8(&data) {
+        Ok(s) if s.contains("\r\n") => blake3::hash(s.replace("\r\n", "\n").as_bytes()),
+        _ => blake3::hash(&data),
+    };
+    Ok(hash.to_hex().to_string())
+}
+
+fn scope_of(id: &str) -> Result<&'static str> {
+    let (prefix, hex) = id.split_once('-').context("Expected a memory id")?;
+    ensure!(
+        hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()),
+        "Invalid memory id"
+    );
+    match prefix {
+        "p" => Ok("project"),
+        "l" => Ok("private"),
+        "g" => Ok("global"),
+        _ => bail!("Invalid memory id"),
+    }
+}
+
+fn check_string(value: &str, name: &str, max: usize, multiline: bool) -> Result<()> {
+    ensure!(
+        !value.trim().is_empty() && value.chars().count() <= max,
+        "{name} must contain 1–{max} characters"
+    );
+    ensure!(
+        !value
+            .chars()
+            .any(|c| c.is_control() && !(multiline && matches!(c, '\r' | '\n' | '\t'))),
+        "Invalid control character in {name}"
+    );
+    Ok(())
+}
+
+impl Entry {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.schema == 1 && scope_of(&self.id)? == self.scope,
+            "Invalid schema or scope"
+        );
+        ensure!(
+            KINDS.contains(&self.kind.as_str()),
+            "Unknown kind. Choose {}",
+            KINDS.join(", ")
+        );
+        check_string(&self.title, "title", 140, false)?;
+        check_string(&self.text, "text", 8000, true)?;
+        ensure!(self.tags.len() <= 16, "Use at most 16 tags");
+        for tag in &self.tags {
+            check_string(tag, "tag", 64, false)?;
+        }
+        ensure!(
+            self.path.is_some() == self.digest.is_some(),
+            "Linked file and fingerprint must appear together"
+        );
+        if let Some(path) = &self.path {
+            ensure!(
+                self.scope != "global",
+                "Global memories cannot link to project files"
+            );
+            check_string(path, "path", 512, false)?;
+            validate_path(path)?;
+            ensure!(
+                self.digest
+                    .as_ref()
+                    .is_some_and(|s| blake3::Hash::from_hex(s).is_ok()),
+                "Invalid linked file fingerprint"
+            );
+        }
+        for date in [&self.created, &self.updated] {
+            chrono::DateTime::parse_from_rfc3339(date)?;
+        }
+        Ok(())
+    }
+
+    pub fn status(&self, root: &Path) -> &'static str {
+        match (&self.path, &self.digest) {
+            (Some(p), Some(expected)) => match file_digest(root, p) {
+                Ok(hash) if hash == *expected => "unchanged",
+                Ok(_) => "changed",
+                Err(_) => "unavailable",
+            },
+            _ => "unlinked",
+        }
+    }
+
+    pub fn view(&self, root: &Path, max: usize) -> Value {
+        let mut v = json!(self);
+        v.as_object_mut().unwrap().remove("digest");
+        v["source_status"] = json!(self.status(root));
+        if self.text.chars().count() > max {
+            v["text"] = json!(format!(
+                "{}…",
+                self.text.chars().take(max).collect::<String>()
+            ));
+            v["truncated"] = json!(true);
+        }
+        v
+    }
+
+    fn edit(&mut self, root: &Path, input: &Args) -> Result<()> {
+        if let Some(title) = &input.title {
+            self.title = title.trim().to_owned();
+        }
+        if let Some(text) = &input.text {
+            self.text = text.trim().to_owned();
+        }
+        if let Some(kind) = &input.kind {
+            self.kind = kind.clone();
+        }
+        if let Some(tags) = &input.tags {
+            self.tags = tags
+                .split(',')
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect();
+            self.tags.sort();
+            self.tags.dedup();
+        }
+        if let Some(path) = &input.path {
+            self.path = (!path.is_empty()).then(|| path.replace('\\', "/"));
+            ensure!(
+                self.scope != "global" || self.path.is_none(),
+                "Global memories cannot link to project files"
+            );
+            self.digest = self
+                .path
+                .as_ref()
+                .map(|p| file_digest(root, p))
+                .transpose()?;
+        }
+        self.updated = now();
+        self.validate()
+    }
+}
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+}
+
+pub struct Store {
+    pub root: PathBuf,
+    shared: PathBuf,
+    local: PathBuf,
+    ready: bool,
+}
+
+fn check_dir(dir: &Path) -> Result<()> {
+    match fs::symlink_metadata(dir) {
+        Ok(m) => ensure!(
+            m.is_dir() && !m.is_symlink() && dir.canonicalize()? == dir,
+            "Unsafe storage directory {}",
+            dir.display()
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    Ok(())
+}
+
+fn lock(dir: &Path) -> Result<File> {
+    fs::create_dir_all(dir)?;
+    check_dir(dir)?;
+    let path = dir.join(".lock");
+    ensure!(
+        !path.is_symlink() && (!path.try_exists()? || path.is_file()),
+        "Refusing unsafe lock file"
+    );
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
+impl Store {
+    pub fn open(start: &Path, init: bool) -> Result<Self> {
+        let start = start
+            .canonicalize()
+            .with_context(|| format!("Cannot open {}", start.display()))?;
+        ensure!(start.is_dir(), "--root must be a directory");
+        let root = start
+            .ancestors()
+            .find(|p| {
+                p.join(".braindead").exists()
+                    || p.join("renium.project.jsonc").is_file()
+                    || p.join("default.project.json").is_file()
+                    || p.join(".git").exists()
+            })
+            .unwrap_or(&start)
+            .to_path_buf();
+        let shared = root.join(".braindead");
+        check_dir(&shared)?;
+        // A shell may start anywhere, including a home directory with a
+        // dotfiles repository. Only an initialized game opens project data.
+        let ready = init || shared.is_dir();
+        let home = if let Some(h) = std::env::var_os("BRAINDEAD_HOME") {
+            PathBuf::from(h)
+        } else {
+            ProjectDirs::from("dev", "Braindead", "Braindead")
+                .context("No local data directory. Set BRAINDEAD_HOME")?
+                .data_local_dir()
+                .to_owned()
+        };
+        ensure!(
+            home.is_absolute() && !home.components().any(|c| c == Component::ParentDir),
+            "BRAINDEAD_HOME must be absolute without '..'"
+        );
+        // Resolve existing ancestors before creating anything private.
+        let ancestor = home
+            .ancestors()
+            .find(|p| p.exists())
+            .context("Local data directory unavailable")?;
+        let local = ancestor.canonicalize()?.join(home.strip_prefix(ancestor)?);
+        ensure!(
+            !ready || !local.starts_with(&root),
+            "Keep BRAINDEAD_HOME outside this project"
+        );
+        if init {
+            fs::create_dir_all(&shared)?;
+            let ignore = shared.join(".gitignore");
+            if !ignore.try_exists()? {
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(ignore)?
+                    .write_all(b".lock\n.tmp*\n")?;
+            }
+            fs::create_dir_all(shared.join("entries"))?;
+        }
+        let store = Self {
+            root,
+            shared,
+            local,
+            ready,
+        };
+        for &scope in store.scopes() {
+            let dir = store.dir(scope)?;
+            ensure!(
+                !ready || !store.root.starts_with(&dir),
+                "Keep projects outside memory storage"
+            );
+            check_dir(&dir)?;
+        }
+        Ok(store)
+    }
+
+    pub fn ready(&self) -> bool {
+        self.ready
+    }
+
+    fn scopes(&self) -> &'static [&'static str] {
+        if self.ready() { &SCOPES } else { &["global"] }
+    }
+
+    fn dir(&self, scope: &str) -> Result<PathBuf> {
+        // Validate before touching a directory, including creating lock files.
+        ensure!(
+            self.ready() || !matches!(scope, "project" | "private"),
+            "Run braindead init in your game directory to use {scope} memory"
+        );
+        Ok(match scope {
+            "project" => self.shared.join("entries"),
+            "private" => self.local.join(format!(
+                "project-{}",
+                blake3::hash(self.root.as_os_str().as_encoded_bytes()).to_hex()
+            )),
+            "global" => self.local.join("global"),
+            _ => bail!("Choose scope project, private or global"),
+        })
+    }
+
+    pub fn read(&self, id: &str) -> Result<Entry> {
+        let scope = scope_of(id)?;
+        let path = self.dir(scope)?.join(format!("{id}.json"));
+        let meta =
+            fs::symlink_metadata(&path).with_context(|| format!("Cannot read memory {id}"))?;
+        ensure!(
+            meta.is_file() && meta.len() <= MAX_FILE,
+            "Unsafe or oversized entry {id}"
+        );
+        let e: Entry = serde_json::from_slice(&fs::read(path)?)?;
+        ensure!(
+            e.id == id && e.scope == scope,
+            "Memory id or scope mismatch"
+        );
+        e.validate()?;
+        Ok(e)
+    }
+
+    pub fn all(&self, scope: Option<&str>) -> Result<(Vec<Entry>, Vec<String>)> {
+        let mut entries = vec![];
+        let mut warnings = vec![];
+        if let Some(s) = scope {
+            self.dir(s)?;
+        }
+        for &s in self.scopes() {
+            if scope.is_some_and(|selected| selected != s) {
+                continue;
+            }
+            let dir = self.dir(s)?;
+            if !dir.try_exists()? {
+                continue;
+            }
+            for item in fs::read_dir(dir)? {
+                let p = item?.path();
+                if p.extension().is_none_or(|x| x != "json") {
+                    continue;
+                }
+                let id = p.file_stem().unwrap_or_default().to_string_lossy();
+                match scope_of(&id).and_then(|actual| {
+                    ensure!(actual == s, "Wrong directory");
+                    self.read(&id)
+                }) {
+                    Ok(e) => entries.push(e),
+                    Err(err) => {
+                        warnings.push(format!("Skipped {s}/{}.json: {err}", id.escape_debug()))
+                    }
+                }
+            }
+        }
+        entries.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
+        Ok((entries, warnings))
+    }
+
+    pub fn write(&self, input: &Args, update: bool) -> Result<Value> {
+        let scope = if update {
+            let original = scope_of(input.id()?)?;
+            ensure!(
+                input.scope.as_deref().is_none_or(|s| s == original),
+                "Updates cannot change memory scope"
+            );
+            original
+        } else {
+            // Reusable knowledge follows the developer. Evidence about a
+            // particular file always stays with its game.
+            let reusable = matches!(input.kind.as_deref(), Some("knowledge" | "rule" | "fix"))
+                && input.path.as_deref().is_none_or(str::is_empty);
+            input
+                .scope
+                .as_deref()
+                .unwrap_or(if reusable { "global" } else { "project" })
+        };
+        let dir = self.dir(scope)?;
+        let _lock = lock(&dir)?;
+        let mut e = if update {
+            ensure!(
+                input.title.is_some()
+                    || input.text.is_some()
+                    || input.tags.is_some()
+                    || input.path.is_some()
+                    || input.kind.is_some(),
+                "Specify a field to update"
+            );
+            self.read(input.id()?)?
+        } else {
+            let prefix = match scope {
+                "project" => "p",
+                "private" => "l",
+                _ => "g",
+            };
+            let id = format!(
+                "{prefix}-{}",
+                &uuid::Uuid::new_v4().simple().to_string()[..16]
+            );
+            Entry {
+                schema: 1,
+                id,
+                scope: scope.into(),
+                kind: String::new(),
+                title: String::new(),
+                text: String::new(),
+                tags: vec![],
+                path: None,
+                digest: None,
+                created: now(),
+                updated: now(),
+            }
+        };
+        e.edit(&self.root, input)?;
+        if !update {
+            let (existing, _) = self.all(Some(scope))?;
+            if let Some(old) = existing.iter().find(|old| {
+                old.title == e.title
+                    && old.kind == e.kind
+                    && old.text == e.text
+                    && old.tags == e.tags
+                    && old.path == e.path
+                    && old.digest == e.digest
+            }) {
+                let mut v = old.view(&self.root, 500);
+                v["duplicate"] = json!(true);
+                return Ok(v);
+            }
+        }
+        let path = dir.join(format!("{}.json", e.id));
+        let mut tmp = NamedTempFile::new_in(&dir)?;
+        serde_json::to_writer_pretty(tmp.as_file_mut(), &e)?;
+        writeln!(tmp)?;
+        tmp.as_file().sync_all()?;
+        if update {
+            tmp.persist(path)?;
+        } else {
+            tmp.persist_noclobber(path)?;
+        }
+        Ok(e.view(&self.root, 500))
+    }
+
+    pub fn delete(&self, id: &str) -> Result<Value> {
+        let dir = self.dir(scope_of(id)?)?;
+        let _lock = lock(&dir)?;
+        self.read(id)?;
+        fs::remove_file(dir.join(format!("{id}.json")))?;
+        Ok(json!({"deleted":id}))
+    }
+}
