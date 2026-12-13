@@ -302,7 +302,8 @@ fn linked_data_directories_and_scripts_cannot_escape_the_project() {
         ]);
     }
     let dir = game.root.join(".braindead/entries");
-    fs::remove_dir(&dir).unwrap();
+    // Rejected writes can leave a lock file, so preserve the entire directory.
+    fs::rename(&dir, tmp.path().join("original-entries")).unwrap();
     symlink(tmp.path(), dir).unwrap();
     game.reject(&["list"]);
 }
