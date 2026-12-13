@@ -1,4 +1,5 @@
 mod dashboard;
+mod intel;
 mod mcp;
 mod playtest;
 mod plugin;
@@ -30,6 +31,8 @@ struct Args {
     query: Option<String>,
     limit: Option<usize>,
     offset: Option<usize>,
+    line: Option<usize>,
+    rebuild: Option<bool>,
     vote: Option<String>,
     other: Option<String>,
     report: Option<Value>,
@@ -90,6 +93,7 @@ fn dispatch(root: &Path, command: &str, args: Value) -> Result<Value> {
         ),
         "review" => review::analyze(&store, input.scope.as_deref()),
         "consolidate" => review::consolidate(&store),
+        "index" | "code" | "graph" | "source" => intel::dispatch(&store, command, &input),
         "learn" => playtest::learn(
             &store,
             input.report.context("Provide a Renium test report")?,
@@ -187,7 +191,9 @@ fn cli() -> Command {
                 .long(p.name)
                 .help(p.description)
                 .required(p.required);
-            if p.ty == "integer" {
+            if p.ty == "boolean" {
+                arg = arg.action(ArgAction::SetTrue);
+            } else if p.ty == "integer" {
                 arg = arg.value_parser(clap::value_parser!(usize));
             }
             if p.name == "kind" {
@@ -236,7 +242,10 @@ fn cli() -> Command {
 fn install_guides(root: &Path) -> Result<()> {
     use std::{fs, io::Write};
     const GUIDE: &str = include_str!("../docs/agent-instructions.md");
-    const OLD_GUIDE: &str = include_str!("../tests/fixtures/agent-v010.md");
+    const PREVIOUS: &[&str] = &[
+        include_str!("../tests/fixtures/agent-v010.md"),
+        include_str!("../tests/fixtures/agent-v020.md"),
+    ];
     let mut pending = Vec::new();
     for name in ["AGENTS.md", "CLAUDE.md"] {
         let file = root.join(name);
@@ -256,7 +265,8 @@ fn install_guides(root: &Path) -> Result<()> {
                 continue;
             };
             let end = start + end + marker.len();
-            if contents[start..end].replace("\r\n", "\n") != OLD_GUIDE.trim() {
+            let existing = contents[start..end].replace("\r\n", "\n");
+            if !PREVIOUS.iter().any(|guide| guide.trim() == existing) {
                 continue;
             }
             format!("{}{}{}", &contents[..start], GUIDE.trim(), &contents[end..])
@@ -339,7 +349,8 @@ fn execute() -> Result<ExitCode> {
         let key = arg.as_str();
         match key {
             "root" | "json" | "yes" | "agents" => continue,
-            "limit" | "offset" => input[key] = json!(sub.get_one::<usize>(key)),
+            "limit" | "offset" | "line" => input[key] = json!(sub.get_one::<usize>(key)),
+            "rebuild" => input[key] = json!(sub.get_flag(key)),
             _ => input[key] = json!(sub.get_one::<String>(key)),
         }
     }

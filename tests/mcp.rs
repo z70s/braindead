@@ -106,7 +106,7 @@ fn run_server(game: &Path, home: &Path, modern: bool, test: impl FnOnce(&mut Cal
     let tools = list["tools"].as_array().unwrap();
     let expected = [
         "context", "search", "save", "update", "get", "link", "unlink", "feedback", "review",
-        "learn",
+        "learn", "index", "code", "graph", "source",
     ];
     assert_eq!(tools.len(), expected.len());
     for name in expected {
@@ -183,6 +183,43 @@ fn learn_accepts_an_existing_renium_report_and_keeps_its_summary_private() {
         assert_eq!(detail["structuredContent"]["kind"], "playtest", "{detail}");
         let shared = call("context", json!({"scope":"project"}));
         assert_eq!(shared["structuredContent"]["total"], 0, "{shared}");
+    });
+}
+
+#[test]
+fn inspect_luau_and_fetch_only_the_requested_evidence() {
+    let game = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        game.path().join("Prices.luau"),
+        "local Prices = {}\nfunction Prices.quote() return 10 end\nreturn Prices",
+    )
+    .unwrap();
+    std::fs::write(
+        game.path().join("Store.server.luau"),
+        "local Prices = require(script.Parent.Prices)",
+    )
+    .unwrap();
+    with_server(game.path(), home.path(), false, |call| {
+        let index = call("index", json!({"rebuild":true}));
+        assert_eq!(index["structuredContent"]["stats"]["parsed"], 2, "{index}");
+        let code = call("code", json!({"query":"Prices.quote"}));
+        assert!(code.to_string().contains("Prices.quote"));
+        assert!(!code.to_string().contains("return 10"));
+        let graph = call("graph", json!({"path":"Prices.luau"}));
+        assert_eq!(
+            graph["structuredContent"]["edges"][0]["to"], "Prices.luau",
+            "{graph}"
+        );
+        let sample = call("source", json!({"path":"Prices.luau","line":2,"limit":1}));
+        assert_eq!(
+            sample["structuredContent"]["text"],
+            "function Prices.quote() return 10 end"
+        );
+        assert_eq!(
+            call("source", json!({"path":"../other.luau"}))["isError"],
+            true
+        );
     });
 }
 

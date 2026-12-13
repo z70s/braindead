@@ -116,6 +116,18 @@ try {
             }
         }
         Write-Output 'Passed feedback, links, private review and cross-game playtest learning without raw identifiers.'
+
+        [IO.File]::WriteAllText((Join-Path $first 'Prices.luau'), "local Prices = {}`nfunction Prices.quote() return 10 end`nreturn Prices")
+        [IO.File]::WriteAllText((Join-Path $first 'Store.server.luau'), 'local Prices = require(script.Parent.Prices)')
+        $inventory = Invoke-SmokeJson $rbx ($selected + @('index', '--rebuild'))
+        $code = Invoke-SmokeJson $rbx ($selected + @('code', '--query', 'Prices.quote'))
+        $graph = Invoke-SmokeJson $rbx ($selected + @('graph', '--path', 'Prices.luau'))
+        $evidence = Invoke-SmokeJson $rbx ($selected + @('source', '--path', 'Prices.luau', '--line', '2', '--limit', '1'))
+        if ($inventory.stats.parsed -lt 2 -or $code.files[0].path -ne 'Prices.luau' -or
+            $graph.edges[0].to -ne 'Prices.luau' -or $evidence.text -ne 'function Prices.quote() return 10 end') {
+            throw 'Luau inspection from the selected project failed.'
+        }
+        Write-Output 'Passed incremental Luau index, code, graph and bounded source inspection.'
     } finally {
         Pop-Location
     }

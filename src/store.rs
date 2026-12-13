@@ -383,6 +383,23 @@ impl Store {
         self.ready
     }
 
+    /// Local project data outside both the game and durable memory directories.
+    pub fn auxiliary(&self, purpose: &str) -> Result<PathBuf> {
+        ensure!(self.ready, "Run braindead init before indexing this game");
+        ensure!(
+            purpose.bytes().all(|c| c.is_ascii_lowercase()),
+            "Invalid storage area"
+        );
+        let project = blake3::hash(self.root.as_os_str().as_encoded_bytes());
+        let path = self.local.join(format!("{purpose}-{project}"));
+        ensure!(
+            !self.root.starts_with(&path),
+            "Keep projects outside local storage"
+        );
+        check_dir(&path)?;
+        Ok(path)
+    }
+
     fn scopes(&self) -> &'static [&'static str] {
         if self.ready() { &SCOPES } else { &["global"] }
     }

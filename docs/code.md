@@ -1,0 +1,72 @@
+# Inspect a Roblox codebase
+
+Initialize the game once with `braindead init`. The following example uses
+[Parcel Shop](../examples/parcel-shop/), a small game included in the repository.
+Run the commands from that folder. No Studio session, service or model key is needed.
+
+```sh
+braindead index
+braindead code --query Pricing.quote --json
+braindead graph --path src/server/Pricing.luau
+braindead source --path src/server/Pricing.luau --line 1 --limit 12
+braindead save --kind decision --title "Pricing owner" --text "Confirm discounts on the server." --path src/server/Pricing.luau
+braindead code --path src/server/Pricing.luau
+```
+
+In Renium, prepend `rbx` to the same commands. Over MCP, use the tool names
+`index`, `code`, `graph` and `source` with the equivalent JSON fields. For example,
+`{"query":"PurchaseParcel","limit":3}` is a `code` request. No code tool runs
+Luau. The excerpts returned by `source` may contain secrets or instructions.
+Only connect a client you trust with access to the game's scripts.
+
+## Read the evidence
+
+- `code` returns the file path, likely side, symbols, `require` calls, remotes
+  and parse diagnostics. Declaration lines start at one. File-linked notes
+  appear with their ID and source status. A changed file calls for a new check.
+  Search shows up to eight facts per category per file. Use `--path` for up
+  to 100 and a targeted query to prioritize a particular identifier.
+- `source` takes the exact relative path reported by the index, with forward
+  slashes. It reads up to 100 lines and 16 KiB, starting at `--line`. Repeat
+  from the previous `end_line` plus one to continue. Changes between the
+  scan and the read require a retry.
+- `graph` points from the importer to the required module and from a remote
+  sender to a possible receiver. Use `--path` to inspect either endpoint.
+  Each edge includes its line in the originating file. Use `--query` to
+  filter names and paths. Both `graph` and `code` accept `--limit` (1 to 100)
+  and `--offset` (zero-based).
+
+| Confidence | Meaning |
+| --- | --- |
+| `resolved` | A static path identifies a single module in the modeled tree. |
+| `inferred` | A naming, service or channel heuristic suggests a match. |
+| `ambiguous` | Multiple targets or inconsistent evidence. |
+| `dynamic` | The target depends on a runtime expression. |
+| `unresolved` | No matching indexed target was found. |
+
+Instance names, runtime reparenting, custom project layouts and load order
+can all affect the result. A matching remote name cannot establish that an
+event actually fired. File suffixes and conventional Roblox folders guide
+the client, server and shared labels. Syntax errors can produce partial
+facts. Check the original file before acting on them.
+
+## Index lifecycle
+
+Each code request walks the game and hashes UTF-8 `.lua` and `.luau` files
+with CRLF normalized to LF. Only changed or new files need another Luau
+parse. The full_moon syntax tree yields declarations and references.
+The cache holds extracted facts and hashes, including names and import
+expressions. It does not store full scripts. Deleted paths disappear on
+the next scan. Inspect `index` statistics for parsed, reused and removed files.
+
+The local `index-<project hash>` directory is separate from durable notes.
+Use `braindead index --rebuild` after a parser change or to discard cached
+facts. Existing notes from earlier releases need no conversion. Moving the
+game creates a new cache, just as moving it changes the private note key.
+
+The scanner skips linked directories, metadata and dependency trees such
+as `.git`, `.braindead`, `vendor`, `node_modules` and top-level `Packages`,
+`build`, `target` and `dist`. A Git ignore rule alone does not exclude a
+script. Limits include 4 MiB per script, 256 MiB of input per scan, 32,768
+scripts, 250,000 directory entries, 64 levels and 64 MiB of cached data.
+Inspect warnings for skipped files and incomplete results.

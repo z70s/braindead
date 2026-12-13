@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "braindead",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Remember decisions, fixes and playtests across Roblox development sessions.",
   "executable": {
     "windows": ["braindead.exe", "plugin"],
@@ -11,6 +11,38 @@
   "guide": "AGENTS.md",
   "permissions": [],
   "commands": {
+    "index": {
+      "description": "Refresh the local Luau project index and report reuse.",
+      "arguments": [
+        {"name": "rebuild", "type": "boolean", "description": "Ignore cached syntax facts."}
+      ]
+    },
+    "code": {
+      "description": "Find Luau modules, functions, types, remotes and linked notes.",
+      "arguments": [
+        {"name": "query", "type": "string", "description": "Identifier or topic."},
+        {"name": "path", "type": "string", "description": "Only this indexed file."},
+        {"name": "limit", "type": "integer", "description": "Maximum files."},
+        {"name": "offset", "type": "integer", "description": "Skip this many results."}
+      ]
+    },
+    "graph": {
+      "description": "Inspect Luau require and remote connections with confidence and source lines.",
+      "arguments": [
+        {"name": "query", "type": "string", "description": "Filter connections."},
+        {"name": "path", "type": "string", "description": "File at either end of the edge."},
+        {"name": "limit", "type": "integer", "description": "Maximum connections."},
+        {"name": "offset", "type": "integer", "description": "Skip this many connections."}
+      ]
+    },
+    "source": {
+      "description": "Read a bounded excerpt from an indexed Luau file.",
+      "arguments": [
+        {"name": "path", "type": "string", "required": true, "description": "Indexed project-relative source path."},
+        {"name": "line", "type": "integer", "description": "First line, starting at 1."},
+        {"name": "limit", "type": "integer", "description": "Maximum lines, default 12."}
+      ]
+    },
     "init": {
       "description": "Set up Braindead in this project."
     },

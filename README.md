@@ -1,4 +1,13 @@
-# Braindead
+<p align="center"><img src="assets/astra/banner.png" alt="Braindead — offline CLI for Roblox code intelligence and memory" width="100%"></p>
+
+<p align="center">
+  <a href="https://github.com/z70s/braindead/releases/latest">Download</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="examples/parcel-shop/">Example game</a> ·
+  <a href="docs/code.md">Code intelligence</a> ·
+  <a href="#mcp">MCP</a> ·
+  <a href="docs/dashboard.md">Dashboard</a>
+</p>
 
 **Carry Roblox lessons from one game to the next. Keep each game's work separate.**
 
@@ -25,7 +34,7 @@ plugin folder if you use Renium.
 ### From a release archive
 
 If you're reading the extracted README, open the
-[online guide for 0.2.0](https://github.com/z70s/braindead/blob/v0.2.0/README.md)
+[online guide for 0.3.0](https://github.com/z70s/braindead/blob/v0.3.0/README.md)
 to follow the documentation links.
 
 1. Download the archive for your platform from
@@ -42,7 +51,7 @@ to follow the documentation links.
    From the folder containing the extracted release, run the following commands.
 
 ```sh
-rbx plugin install ./braindead-0.2.0-windows-x64
+rbx plugin install ./braindead-0.3.0-windows-x64
 cd path/to/my-game
 rbx braindead init
 rbx braindead context
@@ -69,6 +78,24 @@ rbx plugin install ./braindead-plugin
 ```
 
 On Windows copy `target/release/braindead.exe` instead.
+
+## Explore Luau without opening Studio
+
+From an initialized game, use these commands to find the scripts behind a feature.
+Try them on the [Parcel Shop example](examples/parcel-shop/) first.
+
+```sh
+braindead index
+braindead code --query PurchaseParcel
+braindead graph --path src/server/ShopService.luau
+braindead source --path src/server/Pricing.luau --line 1 --limit 12
+```
+
+The same commands work under `rbx braindead` and as MCP tools. Results include
+project-relative paths, line numbers and uncertainty. Link a verified fix with
+`save --kind fix --path src/server/Pricing.luau` plus a title and text. The next
+code lookup will show its ID and whether the file changed. See the
+[code intelligence guide](docs/code.md) for indexing limits and privacy.
 
 ## How memory is stored
 
@@ -123,7 +150,7 @@ braindead doctor                     # entry count, unreadable files, memories t
 braindead delete --id p-0123456789abcdef --yes
 ```
 
-`init --agents` installs a marked block once or refreshes an unmodified 0.1.0
+`init --agents` installs a marked block once or refreshes an unmodified older
 block. It preserves customized instructions and refuses to edit symlinks.
 Compare local changes with [the current instructions](docs/agent-instructions.md).
 
@@ -221,10 +248,11 @@ memory, but the wrapper forwards Renium output to your terminal.
 
 ## MCP
 
-`braindead mcp` exposes ten tools over stdio.
+`braindead mcp` exposes fourteen tools over stdio.
 
 | Purpose | Tools |
 | --- | --- |
+| Inspect Luau | `index`, `code`, `graph`, `source` |
 | Read and inspect | `context`, `search`, `get`, `review` |
 | Write and connect | `save`, `update`, `feedback`, `link`, `unlink` |
 | Import a completed test | `learn` with a JSON object in `report` |
@@ -299,10 +327,10 @@ warning instead of failing the command.
 
 | Archive                              | Target                      |
 | ------------------------------------ | --------------------------- |
-| `braindead-0.2.0-windows-x64.zip`    | `x86_64-pc-windows-msvc`, static CRT |
-| `braindead-0.2.0-macos-arm64.tar.gz` | `aarch64-apple-darwin`      |
-| `braindead-0.2.0-macos-x64.tar.gz`   | `x86_64-apple-darwin`, cross-compiled and not tested in CI |
-| `braindead-0.2.0-linux-x64.tar.gz`   | `x86_64-unknown-linux-musl`, static |
+| `braindead-0.3.0-windows-x64.zip`    | `x86_64-pc-windows-msvc`, static CRT |
+| `braindead-0.3.0-macos-arm64.tar.gz` | `aarch64-apple-darwin`      |
+| `braindead-0.3.0-macos-x64.tar.gz`   | `x86_64-apple-darwin`, cross-compiled and not tested in CI |
+| `braindead-0.3.0-linux-x64.tar.gz`   | `x86_64-unknown-linux-musl`, static |
 
 ## Releasing
 

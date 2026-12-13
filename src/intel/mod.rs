@@ -1,0 +1,239 @@
+//! Rebuildable project facts, isolated from the durable memory store.
+pub mod graph;
+pub mod index;
+pub mod luau;
+pub mod mapping;
+
+use crate::{
+    Args,
+    store::{Entry, Store},
+};
+use anyhow::{Context, Result, ensure};
+use index::{Index, Source};
+use serde_json::{Value, json};
+use std::{fs, io::Read};
+
+pub fn scan(store: &Store, rebuild: bool) -> Result<Index> {
+    index::build(&store.root, &store.auxiliary("index")?, rebuild)
+}
+
+fn excerpt(store: &Store, file: &Source, line: usize, limit: usize) -> Result<Value> {
+    ensure!(
+        line > 0 && (1..=100).contains(&limit),
+        "Use line >= 1 and limit 1..100"
+    );
+    // The path comes from this scan, never directly from a client or cache.
+    let path = store.root.join(&file.path);
+    ensure!(
+        path.canonicalize()? == path && path.is_file(),
+        "Source moved or linked"
+    );
+    let mut raw = String::new();
+    fs::File::open(path)?
+        .take(4 * 1024 * 1024 + 1)
+        .read_to_string(&mut raw)?;
+    let text = raw.replace("\r\n", "\n");
+    ensure!(
+        blake3::hash(text.as_bytes()).to_hex().as_str() == file.hash,
+        "Source changed. Retry the request."
+    );
+    let mut lines = text.lines().skip(line - 1).peekable();
+    ensure!(lines.peek().is_some(), "Line outside this file");
+    let mut excerpt = String::new();
+    let mut end = line - 1;
+    for row in lines.by_ref().take(limit) {
+        ensure!(
+            row.len() <= 16384,
+            "Source line exceeds the 16 KiB excerpt limit"
+        );
+        if excerpt.len() + row.len() + 1 > 16384 && end >= line {
+            break;
+        }
+        if end >= line {
+            excerpt.push('\n');
+        }
+        excerpt.push_str(row);
+        end += 1;
+    }
+    Ok(json!({"path":file.path,"line":line,"end_line":end,"text":excerpt}))
+}
+
+fn terms(query: &str) -> Vec<String> {
+    query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .take(32)
+        .collect()
+}
+
+fn relevance(query: &[String], name: &str) -> usize {
+    let key = name.to_lowercase();
+    query
+        .iter()
+        .map(|t| {
+            if &key == t {
+                5
+            } else if key.contains(t) {
+                1
+            } else {
+                0
+            }
+        })
+        .sum()
+}
+
+pub fn rank<'a>(files: &'a [Source], query: &str, path: Option<&str>) -> Vec<&'a Source> {
+    let words = terms(query);
+    let mut hits = Vec::new();
+    for f in files.iter().filter(|f| path.is_none_or(|p| p == f.path)) {
+        let score = if words.is_empty() {
+            1
+        } else {
+            let facts = &f.facts;
+            let markers = facts
+                .symbols
+                .iter()
+                .map(|s| s.name.as_str())
+                .chain(
+                    facts
+                        .remotes
+                        .iter()
+                        .flat_map(|r| [r.name.as_str(), r.action.as_str()]),
+                )
+                .map(|s| relevance(&words, s))
+                .max()
+                .unwrap_or(0);
+            let imports = facts
+                .requires
+                .iter()
+                .map(|r| relevance(&words, &r.expr))
+                .max()
+                .unwrap_or(0);
+            markers * 4 + relevance(&words, &f.path) * 3 + imports
+        };
+        if score > 0 {
+            hits.push((std::cmp::Reverse(score), f));
+        }
+    }
+    hits.sort_by_key(|r| r.0);
+    hits.into_iter().map(|r| r.1).collect()
+}
+
+pub fn node(store: &Store, file: &Source, memories: &[Entry], query: &str, cap: usize) -> Value {
+    let f = &file.facts;
+    let words = terms(query);
+    let mut syms: Vec<_> = f.symbols.iter().collect();
+    let mut remotes: Vec<_> = f.remotes.iter().collect();
+    let mut imports: Vec<_> = f.requires.iter().collect();
+    if !words.is_empty() {
+        syms.sort_by_key(|s| std::cmp::Reverse(relevance(&words, &s.name)));
+        remotes.sort_by_key(|s| {
+            std::cmp::Reverse(relevance(&words, &s.name) + relevance(&words, &s.action))
+        });
+        imports.sort_by_key(|s| std::cmp::Reverse(relevance(&words, &s.expr)));
+    }
+    let mut linked = memories
+        .iter()
+        .filter(|e| e.path.as_ref() == Some(&file.path));
+    let notes: Vec<_> = linked
+        .by_ref()
+        .take(cap)
+        .map(|e| json!({"id":e.id,"title":e.title,"source_status":e.status(&store.root)}))
+        .collect();
+    let more =
+        syms.len() > cap || remotes.len() > cap || imports.len() > cap || linked.next().is_some();
+    syms.truncate(cap);
+    remotes.truncate(cap);
+    imports.truncate(cap);
+    let mut result = json!({"path":file.path,"side":file.side,"symbols":syms,"remotes":remotes,
+        "requires":imports,"diagnostics":f.diagnostics,"memories":notes});
+    if more {
+        result["truncated"] = json!(true);
+    }
+    result
+}
+
+pub fn dispatch(store: &Store, command: &str, args: &Args) -> Result<Value> {
+    let query = args.query.as_deref().unwrap_or_default();
+    ensure!(query.len() <= 1024, "Query too long");
+    let path = args.path.as_deref();
+    let mut idx = scan(store, args.rebuild.unwrap_or(false))?;
+    let offset = args.offset.unwrap_or_default();
+    let limit = args.limit.unwrap_or(if command == "code" { 6 } else { 12 });
+    ensure!((1..=100).contains(&limit), "Use limit 1..100");
+    let selected = path
+        .map(|p| {
+            idx.files
+                .iter()
+                .find(|f| f.path == p)
+                .context("Not an indexed Luau file in this game")
+        })
+        .transpose()?;
+    let output = match command {
+        "index" => {
+            let problems = idx
+                .files
+                .iter()
+                .filter(|f| !f.facts.diagnostics.is_empty())
+                .count();
+            json!({"stats":idx.stats,"files_with_diagnostics":problems})
+        }
+        "source" => {
+            return excerpt(
+                store,
+                selected.context("Specify --path")?,
+                args.line.unwrap_or(1),
+                limit,
+            );
+        }
+        "graph" => {
+            let edges = mapping::resolve(&store.root, &idx.files);
+            let words = terms(query);
+            let hits: Vec<_> = edges
+                .iter()
+                .filter(|e| path.is_none_or(|p| p == e.from || e.to.as_deref() == Some(p)))
+                .filter(|e| {
+                    words.is_empty()
+                        || [&e.from, &e.name, &e.kind, &e.confidence]
+                            .iter()
+                            .any(|s| relevance(&words, s) > 0)
+                        || e.to.as_ref().is_some_and(|s| relevance(&words, s) > 0)
+                })
+                .collect();
+            let mut result = json!({"total":hits.len(),"edges": hits.iter().skip(offset).take(limit).collect::<Vec<_>>()});
+            if let Some(p) = path {
+                let affected = graph::impact(&edges, p, 1);
+                result["direct_dependents"] = json!(affected.len());
+            }
+            result
+        }
+        "code" => {
+            let (memories, warnings) = store.all(args.scope.as_deref())?;
+            idx.warnings.extend(warnings);
+            let hits = rank(&idx.files, query, path);
+            let files: Vec<_> = hits
+                .iter()
+                .skip(offset)
+                .take(limit)
+                .map(|f| {
+                    node(
+                        store,
+                        f,
+                        &memories,
+                        query,
+                        if path.is_some() { 100 } else { 8 },
+                    )
+                })
+                .collect();
+            json!({"files":files,"total":hits.len()})
+        }
+        _ => anyhow::bail!("Unknown code command"),
+    };
+    let mut output = output;
+    if idx.warnings.len() > 10 {
+        output["warning_count"] = json!(idx.warnings.len());
+        idx.warnings.truncate(10);
+    }
+    output["warnings"] = json!(idx.warnings);
+    Ok(output)
+}

@@ -1,0 +1,33 @@
+# Braindead visual identity
+
+![Braindead. Offline CLI for Roblox code intelligence and memory.](../assets/astra/banner.svg)
+
+The mark folds a single path into a **B**. The round node and the opening at the base keep the two folds distinct at small sizes.
+
+## Files
+
+| Asset | Use |
+| --- | --- |
+| [Logo SVG](../assets/astra/logo.svg) | Inline dashboard mark. Square, transparent, one path, 128-unit viewBox. |
+| [512 px PNG](../assets/astra/logo-512.png) | Avatars and launchers that need a transparent raster image. |
+| [32 px PNG](../assets/astra/icon-32.png) and [64 px PNG](../assets/astra/icon-64.png) | Browser tabs and small icons at 1× and 2×. |
+| [Banner SVG](../assets/astra/banner.svg) and [banner PNG](../assets/astra/banner.png) | GitHub README and release pages. Both are 1600 × 440. |
+
+Keep the logo square and preserve the transparent margin. The SVG can be embedded directly in HTML. When it appears next to the product name, set `aria-hidden="true"` on the inline SVG to avoid repeating the name. For a standalone image, use `alt="Braindead"`.
+
+## Palette
+
+| Color | Hex | Use |
+| --- | --- | --- |
+| Warm off-white | `#F5F4EE` | Light surfaces and text on cobalt |
+| Ink | `#171A20` | Dark surfaces or body text on light surfaces |
+| Cobalt | `#394BEB` | Primary mark on light surfaces and banner background |
+| Acid lime | `#CAF36B` | Reversed mark on cobalt or ink and small highlights |
+
+For dark surfaces, set the inline logo path’s `fill` to acid lime or warm off-white. Preserve `fill-rule="evenodd"` so the center remains open.
+
+## Lettering
+
+The banner uses Manrope ExtraBold with custom spacing and a round dot over the *i*. The supporting line uses Manrope SemiBold. All lettering is outlined in the SVG. Neither image loads a font, stylesheet or script.
+
+[Manrope](https://fonts.google.com/specimen/Manrope) is copyright 2019 The Manrope Project Authors and is released under the [SIL Open Font License 1.1](https://github.com/google/fonts/blob/main/ofl/manrope/OFL.txt). The artwork contains no font files.

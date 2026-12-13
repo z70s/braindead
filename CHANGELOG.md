@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Index Luau files incrementally with the full_moon parser and a disposable,
+  game-specific cache outside the repository. Existing memories stay unchanged.
+- Find functions, types, imports, remotes, and linked notes with `code`.
+  Follow dependencies with `graph` and request selected lines with `source`.
+- Expose the four new tools over MCP and Renium and include a runnable
+  Parcel Shop source example with integration tests.
+
 ## 0.2.0
 
 ### Added

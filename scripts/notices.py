@@ -261,6 +261,13 @@ def collect(meta: dict) -> tuple[str, list[dict]]:
 
 def apply_fallbacks(packages: list[dict]) -> list[str]:
     """Attach standard texts where a crate names a license it does not ship."""
+    # full_moon and full_moon_derive declare MPL-2.0 without bundling the
+    # standard terms. Use the complete MPL text from our locked option-ext.
+    for package in packages:
+        if package["name"] == "option-ext":
+            for _, text in package["files"]:
+                if "MPL-2.0" in detect(text) and "Exhibit B" in text:
+                    FALLBACK_TEXTS["MPL-2.0"] = text
     gaps = []
     for pkg in packages:
         have = set().union(*(detect(text) for _, text in pkg["files"])) if pkg["files"] else set()

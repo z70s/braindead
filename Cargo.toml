@@ -1,6 +1,6 @@
 [package]
 name = "braindead"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.90"
 description = "Project memory for Roblox developers and their AI agents"
@@ -12,6 +12,7 @@ publish = false
 anyhow = "1"
 clap = { version = "4.5", features = ["derive"] }
 directories = "6"
+full_moon = { version = "3.1.0", features = ["roblox"] }
 rmcp = { version = "3.13", features = ["transport-io"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
