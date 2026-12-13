@@ -24,3 +24,5 @@ First release.
 - `BRAINDEAD_HOME` to relocate local storage.
 - Release archives for Windows x64, macOS arm64, macOS x64 and Linux x64, with
   SHA-256 checksums.
+- Apache-2.0 license for Braindead and dependency notices in
+  `THIRD_PARTY_NOTICES.txt` in each release archive.

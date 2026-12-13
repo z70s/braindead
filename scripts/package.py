@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Package a braindead release archive (Python 3.11+, stdlib only).
 
-Run from anywhere; paths default to the repository root (the parent of this
+Run from anywhere. Paths default to the repository root (the parent of this
 script's directory).
 
     python scripts/package.py                       # host build in target/release
     python scripts/package.py --target aarch64-apple-darwin
     python scripts/package.py --verify-only --tag v0.1.0
 
-The archive holds, at its root: the executable (braindead or braindead.exe),
-renium-plugin.json, AGENTS.md and README.md. Next to it a <archive>.sha256
-file is written in `sha256sum` format.
+Each archive contains the executable (braindead or braindead.exe),
+renium-plugin.json, AGENTS.md, README.md, LICENSE and THIRD_PARTY_NOTICES.txt
+at its root. The accompanying <archive>.sha256 file uses `sha256sum` format.
 
 Before packaging, the version in Cargo.toml must equal the top-level
 "version" of renium-plugin.json (and the tag, when --tag is given).
@@ -36,7 +36,7 @@ from pathlib import Path
 
 NAME = "braindead"
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = ("renium-plugin.json", "AGENTS.md", "README.md")
+DOCS = ("renium-plugin.json", "AGENTS.md", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.txt")
 
 # Rust target triple -> (platform label in the archive name, archive format)
 TARGETS = {
@@ -161,8 +161,8 @@ def package(args: argparse.Namespace) -> Path:
     members = [(exe_name, binary, True)]
     for doc in DOCS:
         src = root / doc
-        if not src.is_file():
-            raise PackageError(f"missing {src}")
+        if not src.is_file() or src.stat().st_size == 0:
+            raise PackageError(f"missing or empty {src}")
         members.append((doc, src, False))
 
     out = args.out if args.out.is_absolute() else root / args.out

@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
 description = "Project memory for Roblox developers and their AI agents"
+license = "Apache-2.0"
+repository = "https://github.com/z70s/braindead"
 publish = false
 
 [dependencies]

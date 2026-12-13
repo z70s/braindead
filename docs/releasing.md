@@ -1,8 +1,7 @@
-# Releasing braindead
+# Releasing Braindead
 
-braindead ships as one executable per platform, packed with its plugin
-manifest and agent docs. Releases are built by GitHub Actions and always land
-as a **draft**: a maintainer reviews and publishes it by hand.
+GitHub Actions packages one Braindead executable per target and creates a
+**draft** release. A maintainer reviews the assets and publishes the draft.
 
 ## Platforms
 
@@ -13,52 +12,71 @@ as a **draft**: a maintainer reviews and publishes it by hand.
 | `braindead-X.Y.Z-macos-x64.tar.gz`       | `x86_64-apple-darwin`       | `macos-latest` (cross-compiled, not tested on CI) |
 | `braindead-X.Y.Z-linux-x64.tar.gz`       | `x86_64-unknown-linux-musl` | `ubuntu-latest` (static binary) |
 
-Every archive holds at its root:
+Each archive contains six files at its root.
 
 ```
 braindead            (braindead.exe on Windows)
 renium-plugin.json
 AGENTS.md
 README.md
+LICENSE
+THIRD_PARTY_NOTICES.txt
 ```
 
-Each archive has a `<archive>.sha256` file; the release also carries a
-combined `SHA256SUMS`. There is no LICENSE file yet; add it to `DOCS` in
-`scripts/package.py` once it exists.
+The packager includes the Apache License 2.0 and third-party notices from
+the repository root. Review the notices whenever dependencies change.
+Each local archive has a `<archive>.sha256` file. The draft release includes
+one combined `SHA256SUMS` for the four binary archives.
+
+## Dependency notices
+
+After changing dependencies or the package version, regenerate the notices
+from the updated lockfile with Python 3.11+ and Cargo. From the repository
+root, run
+
+```sh
+python scripts/notices.py
+python scripts/notices.py --check
+```
+
+Review the changes to `THIRD_PARTY_NOTICES.txt` and commit them alongside
+`Cargo.lock`. The check compares the generated notices with the file on disk
+without rewriting it.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
+`.github/workflows/ci.yml` runs on pushes to `main`, pull requests and
+manual dispatches. It checks the following items.
 
 - `cargo fmt --all --check`
 - `cargo clippy --locked --all-targets --all-features -- -D warnings`
 - `cargo test --locked --all-targets` on Linux, Windows and macOS
 - `cargo check --locked` on the `rust-version` toolchain (1.90)
-- a package smoke test: release build, `scripts/package.py`, archive layout
-  and checksum check
+- `python scripts/notices.py --check` before the Linux package build
+- A Linux package smoke test checks the archive layout, the exact contents
+  of both license files and the checksum.
 
 ## Cutting a release
 
 1. Set the same version in `Cargo.toml` (`package.version`) and
    `renium-plugin.json` (top-level `"version"`), run `cargo build` so
    `Cargo.lock` follows, and merge to `main` with CI green.
-2. Check locally: `python scripts/package.py --verify-only --tag vX.Y.Z`
-3. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`
-4. `.github/workflows/release.yml` then:
-   - fails early unless tag, Cargo version and plugin version agree,
-   - tests and builds all four targets with `--locked`,
-   - packages each with `scripts/package.py`,
-   - creates a **draft** release with the archives and `SHA256SUMS`.
+2. Verify the versions locally with `python scripts/package.py --verify-only --tag vX.Y.Z`.
+3. Run `git tag vX.Y.Z` and `git push origin vX.Y.Z`.
+4. The release workflow checks that the tag matches both versions and the
+   tagged commit includes both license files. It builds all four targets
+   with `--locked`, runs tests on Windows, Linux and Apple Silicon, packages
+   each target, and creates the draft. The draft uses `docs/releases/X.Y.Z.md`
+   when available. Otherwise GitHub generates the release notes.
 5. Review the draft (notes, assets, checksums) on GitHub and publish it.
 
-If the workflow fails after the draft exists, delete the draft release and
-re-run the workflow; it refuses to touch an existing release. If the tag itself
-was wrong, delete the tag (local and remote) and tag again.
+If a draft already exists, the workflow stops before creating another one.
+Inspect the existing draft and any failed steps before retrying.
 
 ## Packaging locally
 
-`scripts/package.py` needs Python 3.11+ and only the standard library. From the
-repository root:
+`scripts/package.py` needs Python 3.11+ and only the standard library. Run
+these commands from the repository root.
 
 ```sh
 cargo build --release --locked
@@ -68,7 +86,7 @@ python scripts/package.py --binary path/to/braindead --target x86_64-unknown-lin
 python scripts/package.py --verify-only --tag v0.1.0      # only check versions
 ```
 
-Options: `--out DIR` (default `dist/`, git-ignored), `--root DIR` (repository
-root), `--tag vX.Y.Z` (also require the tag to match). The script exits non-zero
-when a file is missing or versions disagree. Set `SOURCE_DATE_EPOCH` for
-reproducible archive timestamps.
+Use `--out DIR` to change the output directory from `dist/`, `--root DIR`
+to select the repository root and `--tag vX.Y.Z` to require a matching tag.
+Packaging fails if versions disagree or a required document is missing or
+empty. Set `SOURCE_DATE_EPOCH` for reproducible archive timestamps.

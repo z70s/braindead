@@ -67,10 +67,14 @@ jobs:
       - run: python scripts/package.py --verify-only
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - run: python scripts/notices.py --check
       - run: cargo build --release --locked
       - run: python scripts/package.py --out dist
-      - name: Check archive layout
+      - name: Check archive layout, notices and checksum
         run: |
           tar -tzf dist/braindead-*-linux-x64.tar.gz | LC_ALL=C sort > contents.txt
-          printf '%s\n' AGENTS.md README.md braindead renium-plugin.json | diff - contents.txt
+          printf '%s\n' AGENTS.md LICENSE README.md THIRD_PARTY_NOTICES.txt braindead renium-plugin.json | diff - contents.txt
+          for file in LICENSE THIRD_PARTY_NOTICES.txt; do
+            tar -xOzf dist/braindead-*-linux-x64.tar.gz "$file" | cmp - "$file"
+          done
           cd dist && sha256sum -c ./*.sha256

@@ -12,12 +12,13 @@ It never opens Roblox Studio and never contacts the network.
 
 ### From a release archive
 
-1. Download the archive for your platform and compare its SHA-256 digest with
-   the matching line in `SHA256SUMS`. Use `sha256sum`, `shasum -a 256` or
+1. Download the archive for your platform from
+   [GitHub Releases](https://github.com/z70s/braindead/releases) and compare its
+   SHA-256 digest with the matching line in `SHA256SUMS`. Use `sha256sum`, `shasum -a 256` or
    `Get-FileHash` on Windows.
 2. Extract it into a folder you keep. The folder holds `braindead`
-   (`braindead.exe` on Windows), `renium-plugin.json`, `AGENTS.md` and this
-   README.
+   (`braindead.exe` on Windows), `renium-plugin.json`, `AGENTS.md`, this README,
+   `LICENSE` and `THIRD_PARTY_NOTICES.txt`.
 3. Add that folder to your PATH or use the executable's full path. In the
    game directory, run `braindead init --agents` for Codex or Claude Code.
    Run `braindead init` for a setup that leaves agent instructions alone.
@@ -234,3 +235,8 @@ warning instead of failing the command.
 
 See [docs/releasing.md](docs/releasing.md). Changes are listed in
 [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+Braindead is licensed under the [Apache License 2.0](LICENSE).
+See `THIRD_PARTY_NOTICES.txt` in the release archive for dependency notices.
