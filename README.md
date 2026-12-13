@@ -230,6 +230,9 @@ memory, but the wrapper forwards Renium output to your terminal.
 | Import a completed test | `learn` with a JSON object in `report` |
 
 Use the optional `scope` argument on `context`, `search` and `review`.
+When an ID is absent from the current store, the tool returns `isError: true`
+and `structuredContent.code` set to `not_found`. Search the current game
+again before trying an update.
 MCP cannot run playtests or shell commands. Run `braindead init` in the
 game to enable project and private notes.
 The server uses its starting directory or the path passed to `--root`.

@@ -144,11 +144,19 @@ impl Memory {
             fields.retain(|_, value| !value.is_null());
         }
         let root = self.root.clone();
-        tokio::task::spawn_blocking(move || crate::dispatch(&root, command, args))
+        let result = tokio::task::spawn_blocking(move || crate::dispatch(&root, command, args))
             .await
-            .map_err(|e| e.to_string())?
-            .map(CallToolResult::structured)
-            .map_err(|e| format!("{e:#}"))
+            .map_err(|e| e.to_string())?;
+        match result {
+            Ok(value) => Ok(CallToolResult::structured(value)),
+            Err(err) if err.is::<crate::store::MissingMemory>() => {
+                Ok(CallToolResult::structured_error(serde_json::json!({
+                    "code": "not_found",
+                    "message": err.to_string()
+                })))
+            }
+            Err(err) => Err(format!("{err:#}")),
+        }
     }
 }
 

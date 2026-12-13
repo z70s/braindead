@@ -264,8 +264,33 @@ fn check_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn lock(dir: &Path) -> Result<File> {
-    fs::create_dir_all(dir)?;
+#[derive(Debug)]
+pub(crate) struct MissingMemory(String);
+
+impl std::fmt::Display for MissingMemory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Memory {} not found in the current store", self.0)
+    }
+}
+
+impl std::error::Error for MissingMemory {}
+
+fn read_error(id: &str, err: std::io::Error) -> anyhow::Error {
+    if err.kind() == std::io::ErrorKind::NotFound {
+        MissingMemory(id.to_owned()).into()
+    } else {
+        anyhow::Error::new(err).context(format!("Cannot read memory {id}"))
+    }
+}
+
+fn lock(dir: &Path, existing: Option<&str>) -> Result<File> {
+    if let Some(id) = existing {
+        // A missing ID must not create storage. The actual read still happens
+        // under the lock, so concurrent edits and deletions are respected.
+        fs::symlink_metadata(dir.join(format!("{id}.json"))).map_err(|e| read_error(id, e))?;
+    } else {
+        fs::create_dir_all(dir)?;
+    }
     check_dir(dir)?;
     let path = dir.join(".lock");
     ensure!(
@@ -382,13 +407,13 @@ impl Store {
     pub fn read(&self, id: &str) -> Result<Entry> {
         let scope = scope_of(id)?;
         let path = self.dir(scope)?.join(format!("{id}.json"));
-        let meta =
-            fs::symlink_metadata(&path).with_context(|| format!("Cannot read memory {id}"))?;
+        let meta = fs::symlink_metadata(&path).map_err(|e| read_error(id, e))?;
         ensure!(
             meta.is_file() && meta.len() <= MAX_FILE,
             "Unsafe or oversized entry {id}"
         );
-        let e: Entry = serde_json::from_slice(&fs::read(path)?)?;
+        let bytes = fs::read(path).map_err(|e| read_error(id, e))?;
+        let e: Entry = serde_json::from_slice(&bytes)?;
         ensure!(
             e.id == id && e.scope == scope,
             "Memory id or scope mismatch"
@@ -460,7 +485,7 @@ impl Store {
                 .unwrap_or(if reusable { "global" } else { "project" })
         };
         let dir = self.dir(scope)?;
-        let _lock = lock(&dir)?;
+        let _lock = lock(&dir, if update { Some(input.id()?) } else { None })?;
         let mut e = if update {
             ensure!(
                 input.title.is_some()
@@ -564,7 +589,7 @@ impl Store {
 
     fn record_vote(&self, id: &str, vote: &str, before: Option<&Entry>) -> Result<Value> {
         let dir = self.dir(scope_of(id)?)?;
-        let _lock = lock(&dir)?;
+        let _lock = lock(&dir, Some(id))?;
         let mut e = self.read(id)?;
         if let Some(old) = before {
             ensure!(
@@ -596,7 +621,7 @@ impl Store {
             "Links must stay within one scope"
         );
         let dir = self.dir(scope)?;
-        let _lock = lock(&dir)?;
+        let _lock = lock(&dir, Some(id))?;
         let mut e = self.read(id)?;
         let before = e.links.len();
         if remove {
@@ -620,7 +645,7 @@ impl Store {
 
     pub fn delete(&self, id: &str) -> Result<Value> {
         let dir = self.dir(scope_of(id)?)?;
-        let _lock = lock(&dir)?;
+        let _lock = lock(&dir, Some(id))?;
         self.read(id)?;
         fs::remove_file(dir.join(format!("{id}.json")))?;
         Ok(json!({"deleted":id}))

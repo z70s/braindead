@@ -187,6 +187,28 @@ fn learn_accepts_an_existing_renium_report_and_keeps_its_summary_private() {
 }
 
 #[test]
+fn missing_memory_errors_are_stable_and_create_no_local_storage() {
+    let game = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    with_server(game.path(), home.path(), false, |call| {
+        let id = "l-0000000000000000";
+        for (command, args) in [
+            ("get", json!({"id":id})),
+            ("feedback", json!({"id":id,"vote":"helpful"})),
+            ("update", json!({"id":id,"title":"Missing"})),
+            ("link", json!({"id":id,"other":"l-1111111111111111"})),
+            ("unlink", json!({"id":id,"other":"l-1111111111111111"})),
+        ] {
+            let reply = call(command, args);
+            assert_eq!(reply["isError"], true, "{reply}");
+            assert_eq!(reply["structuredContent"]["code"], "not_found", "{reply}");
+            assert!(!reply.to_string().contains("os error"));
+        }
+        assert_eq!(home.path().read_dir().unwrap().count(), 0);
+    });
+}
+
+#[test]
 fn scoped_feedback_and_links_never_expand_to_personal_notes() {
     let game = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -283,7 +305,9 @@ fn reuse_lessons_across_games_and_keep_game_notes_isolated() {
         assert_eq!(results.len(), 3);
         assert!(results.iter().all(|e| e["scope"] == "global"));
         for id in isolated {
-            assert_eq!(call("get", json!({"id":id}))["isError"], true);
+            let reply = call("get", json!({"id":id}));
+            assert_eq!(reply["isError"], true);
+            assert_eq!(reply["structuredContent"]["code"], "not_found");
         }
     });
 }
