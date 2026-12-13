@@ -1,18 +1,28 @@
-//! Derived, disposable Luau index. Only the live directory walk supplies paths to open.
+//! Derived, disposable Luau index. Only the live directory walk, or the
+//! component-by-component check in [`verified_source`], supplies paths to open.
 use super::luau::{self, Facts};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    fs::{self, File, Metadata},
+    ffi::OsStr,
+    fs::{self, File, Metadata, OpenOptions},
     io::{ErrorKind, Read, Write},
     path::{Component, Path, PathBuf},
 };
 use tempfile::NamedTempFile;
 
 // Increment when parsing semantics or the serialized facts change.
-const SCHEMA: u32 = 1;
+// 2: remote facts gained fields.
+const SCHEMA: u32 = 2;
+// The schema lives in the header, so the file name stays the same across
+// versions. Keeping the 0.3 name means an upgrade rewrites one file in place
+// instead of leaving one more file per version behind; nothing is deleted.
+const CACHE_FILE: &str = "luau-v1.cache";
+const MAGIC: &str = "braindead-luau";
+const REJECT: &str = "Not an indexed Luau file in this game";
+const MAX_PATH: usize = 4096;
 const MAX_SOURCE: u64 = 4 * 1024 * 1024;
 const MAX_INPUT: u64 = 256 * 1024 * 1024;
 const MAX_CACHE: u64 = 64 * 1024 * 1024;
@@ -106,6 +116,26 @@ fn excluded(name: &str, depth: usize) -> bool {
         )
 }
 
+/// One name rule for the walk and for targeted access.
+fn portable(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['\\', ':', '/']) && !name.chars().any(char::is_control)
+}
+
+fn is_script(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lua") || ext.eq_ignore_ascii_case("luau"))
+}
+
+/// The exact text whose digest is stored as [`Source::hash`].
+fn normalize(raw: String) -> String {
+    if raw.contains("\r\n") {
+        raw.replace("\r\n", "\n")
+    } else {
+        raw
+    }
+}
+
 fn cache_path(root: &Path, dir: &Path) -> Result<PathBuf> {
     ensure!(
         dir.is_absolute() && !dir.components().any(|c| c == Component::ParentDir),
@@ -143,13 +173,7 @@ fn cache_path(root: &Path, dir: &Path) -> Result<PathBuf> {
         folder == base && !linked(&fs::symlink_metadata(&folder)?) && !inside(&folder, root),
         "Unsafe index cache directory"
     );
-    let file = folder.join(format!("luau-v{SCHEMA}.cache"));
-    match fs::symlink_metadata(&file) {
-        Ok(meta) => ensure!(meta.is_file() && !linked(&meta), "Unsafe index cache file"),
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
-    }
-    Ok(file)
+    Ok(folder.join(CACHE_FILE))
 }
 
 fn inside(path: &Path, root: &Path) -> bool {
@@ -160,13 +184,37 @@ fn inside(path: &Path, root: &Path) -> bool {
                 .any(|p| p.as_os_str().eq_ignore_ascii_case(root.as_os_str())))
 }
 
-fn bounded_read(path: &Path, limit: u64) -> Result<Vec<u8>> {
-    let file = File::open(path)?;
+/// Opens without following a final link where the platform allows it and
+/// checks that the handle is a regular, unlinked file.
+fn open_regular(path: &Path) -> Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT: open a link itself, never its target.
+        options.custom_flags(0x0020_0000);
+    }
+    let file = options.open(path)?;
     let meta = file.metadata()?;
-    ensure!(
-        meta.is_file() && meta.len() <= limit,
-        "File exceeds size limit or is not regular"
-    );
+    ensure!(meta.is_file() && !linked(&meta), "Not a regular file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // Without O_NOFOLLOW in std, compare the opened inode with the entry.
+        let entry = fs::symlink_metadata(path)?;
+        ensure!(
+            !entry.is_symlink() && entry.dev() == meta.dev() && entry.ino() == meta.ino(),
+            "File changed while opening"
+        );
+    }
+    Ok(file)
+}
+
+fn bounded_read(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let file = open_regular(path)?;
+    let meta = file.metadata()?;
+    ensure!(meta.len() <= limit, "File exceeds size limit");
     let mut bytes = Vec::with_capacity(meta.len() as usize);
     file.take(limit + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= limit, "File grew past size limit");
@@ -177,19 +225,32 @@ fn bounded_read(path: &Path, limit: u64) -> Result<Vec<u8>> {
 // a future deserializer iterates maps. The header also binds the cache to its root.
 fn header(root: &Path, body: &[u8]) -> String {
     let project = blake3::hash(root.as_os_str().as_encoded_bytes());
-    format!("braindead-luau {SCHEMA} {project} {}", blake3::hash(body))
+    format!("{MAGIC} {SCHEMA} {project} {}", blake3::hash(body))
 }
 
-fn load(file: &Path, root: &Path) -> Result<HashMap<String, Source>> {
+/// `Ok(None)` means a well-formed cache of another schema: replaced quietly.
+fn load(file: &Path, root: &Path) -> Result<Option<HashMap<String, Source>>> {
     let bytes = bounded_read(file, MAX_CACHE)?;
     let newline = bytes
         .iter()
         .position(|&b| b == b'\n')
         .context("Missing header")?;
     let body = &bytes[newline + 1..];
+    let mut fields = bytes[..newline].split(|&b| b == b' ');
+    ensure!(
+        fields.next() == Some(MAGIC.as_bytes()),
+        "Not a Braindead Luau cache"
+    );
+    let schema = fields
+        .next()
+        .and_then(|s| std::str::from_utf8(s).ok()?.parse::<u32>().ok())
+        .context("Invalid index version")?;
+    if schema != SCHEMA {
+        return Ok(None);
+    }
     ensure!(
         bytes[..newline] == *header(root, body).as_bytes(),
-        "Invalid index version, project or checksum"
+        "Invalid index project or checksum"
     );
     let mut previous = HashMap::new();
     for row in body.split(|&b| b == b'\n').filter(|row| !row.is_empty()) {
@@ -200,7 +261,7 @@ fn load(file: &Path, root: &Path) -> Result<HashMap<String, Source>> {
             "Duplicate cache record"
         );
     }
-    Ok(previous)
+    Ok(Some(previous))
 }
 
 fn save(file: &Path, root: &Path, sources: &[Source]) -> Result<()> {
@@ -243,12 +304,7 @@ impl Scan {
     fn source(&mut self, path: &Path, name: String) -> Result<()> {
         let bytes = bounded_read(path, MAX_SOURCE.min(MAX_INPUT - self.bytes))?;
         self.bytes += bytes.len() as u64;
-        let raw = String::from_utf8(bytes).context("Not UTF-8")?;
-        let source = if raw.contains("\r\n") {
-            raw.replace("\r\n", "\n")
-        } else {
-            raw
-        };
+        let source = normalize(String::from_utf8(bytes).context("Not UTF-8")?);
         let hash = blake3::hash(source.as_bytes()).to_hex().to_string();
         let facts = if let Some(old) = self.previous.remove(&name).filter(|old| old.hash == hash) {
             self.reused += 1;
@@ -290,7 +346,7 @@ impl Scan {
             if excluded(name, depth) {
                 continue;
             }
-            if name.contains(['\\', ':']) || name.chars().any(char::is_control) {
+            if !portable(name) {
                 self.skip("Skipped non-portable path".into());
                 continue;
             }
@@ -309,10 +365,7 @@ impl Scan {
                 self.skip(format!("{relative}: linked path"));
                 continue;
             }
-            let script = meta.is_file()
-                && path.extension().is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("lua") || ext.eq_ignore_ascii_case("luau")
-                });
+            let script = meta.is_file() && is_script(name);
             if !meta.is_dir() && !script {
                 continue;
             }
@@ -343,15 +396,29 @@ pub fn build(root: &Path, cache_dir: &Path, rebuild: bool) -> Result<Index> {
     let cache = cache_path(&root, cache_dir)?;
     let mut scan = Scan::default();
     let mut dirty = true;
-    if !rebuild && cache.try_exists()? {
+    // A damaged cache is rewritten from the live scan. An entry that is not a
+    // plain file (a folder, a link) is left alone and neither read nor written.
+    let mut state = match fs::symlink_metadata(&cache) {
+        Ok(meta) if meta.is_file() && !linked(&meta) => "rebuilt",
+        Err(e) if e.kind() == ErrorKind::NotFound => "created",
+        _ => "ignored",
+    };
+    if state == "ignored" {
+        scan.warnings
+            .push("Index cache entry is not a regular file; results are not cached".into());
+    } else if state == "rebuilt" && !rebuild {
         match load(&cache, &root) {
-            Ok(previous) => {
+            Ok(Some(previous)) => {
                 scan.previous = previous;
                 dirty = false;
+                state = "loaded";
             }
-            Err(err) => scan
-                .warnings
-                .push(format!("Rebuilding unreadable Luau cache: {err}")),
+            Ok(None) => state = "upgraded",
+            Err(err) => {
+                state = "recovered";
+                scan.warnings
+                    .push(format!("Rebuilding unreadable Luau cache: {err}"));
+            }
         }
     }
     scan.walk(&root, &root, 0)?;
@@ -367,7 +434,7 @@ pub fn build(root: &Path, cache_dir: &Path, rebuild: bool) -> Result<Index> {
     let parsed = scan.files.len() - scan.reused;
     let removed = scan.previous.len();
     let mut written = false;
-    if dirty || parsed > 0 || removed > 0 {
+    if state != "ignored" && (dirty || parsed > 0 || removed > 0) {
         match save(&cache, &root, &scan.files) {
             Ok(()) => written = true,
             Err(err) => scan
@@ -376,12 +443,85 @@ pub fn build(root: &Path, cache_dir: &Path, rebuild: bool) -> Result<Index> {
         }
     }
     let stats = json!({"schema":SCHEMA,"files":scan.files.len(),"parsed":parsed,"reused":scan.reused,
-        "removed":removed,"skipped":scan.skipped,"bytes":scan.bytes,"cache_written":written});
+        "removed":removed,"skipped":scan.skipped,"bytes":scan.bytes,"cache":state,
+        "cache_written":written});
     Ok(Index {
         files: scan.files,
         stats,
         warnings: scan.warnings,
     })
+}
+
+/// Reads one script by its exact relative path without scanning the project.
+///
+/// Accepts the paths a full [`build`] indexes, apart from its global scan
+/// limits: `/`-separated, no empty, `.` or `..` part, no backslash, colon or
+/// control character, no excluded folder at its depth, a `.lua`/`.luau`
+/// regular file of at most 4 MiB in valid UTF-8. Each part must be listed
+/// under exactly that name by its parent directory, so case variants, Windows
+/// 8.3 short names, trailing dots or spaces and stream names never match, and
+/// no part may be a symlink or junction. Path rejections share one message
+/// and never echo the absolute path.
+///
+/// Returns the text with CRLF as LF and any BOM kept, so its blake3 hex digest
+/// equals the [`Source::hash`] a scan would store for the same content.
+pub fn verified_source(root: &Path, path: &str) -> Result<String> {
+    let meta = fs::symlink_metadata(root)?;
+    ensure!(
+        meta.is_dir() && !linked(&meta),
+        "Expected a real project directory"
+    );
+    let root = root.canonicalize()?;
+    let parts: Vec<&str> = path.split('/').collect();
+    ensure!(
+        path.len() <= MAX_PATH
+            && parts.len() <= MAX_DEPTH + 1
+            && parts.last().is_some_and(|name| is_script(name))
+            && parts.iter().enumerate().all(|(depth, name)| {
+                portable(name) && *name != "." && *name != ".." && !excluded(name, depth)
+            }),
+        REJECT
+    );
+    let mut current = root;
+    for (depth, name) in parts.iter().enumerate() {
+        let last = depth + 1 == parts.len();
+        current = listed(&current, name).context(REJECT)?;
+        let meta = fs::symlink_metadata(&current).context(REJECT)?;
+        ensure!(
+            !linked(&meta) && if last { meta.is_file() } else { meta.is_dir() },
+            REJECT
+        );
+        ensure!(current.canonicalize().is_ok_and(|p| p == current), REJECT);
+    }
+    let bytes = match bounded_read(&current, MAX_SOURCE) {
+        Ok(bytes) => bytes,
+        Err(_) if fs::symlink_metadata(&current).is_ok_and(|m| m.len() > MAX_SOURCE) => {
+            anyhow::bail!("Source exceeds the 4 MiB limit")
+        }
+        Err(_) => anyhow::bail!(REJECT),
+    };
+    // A folder swapped for a link during the read changes the canonical path.
+    ensure!(
+        current.canonicalize().is_ok_and(|p| p == current),
+        "Source moved or linked. Retry the request."
+    );
+    let raw = String::from_utf8(bytes)
+        .ok()
+        .context("Source is not UTF-8")?;
+    Ok(normalize(raw))
+}
+
+/// The entry of `dir` listed under exactly `name`.
+fn listed(dir: &Path, name: &str) -> Option<PathBuf> {
+    // A cheap miss first. Existence alone never proves the spelling.
+    fs::symlink_metadata(dir.join(name)).ok()?;
+    let wanted = OsStr::new(name);
+    fs::read_dir(dir)
+        .ok()?
+        .take(MAX_ENTRIES)
+        .filter_map(Result::ok)
+        .find(|item| item.file_name() == wanted)
+        .map(|item| item.path())
 }
 
 #[cfg(test)]
@@ -439,6 +579,7 @@ mod tests {
         assert!(index.warnings.is_empty());
         assert_eq!(index.stats["parsed"], expected.len());
         assert_eq!(index.stats["reused"], 0);
+        assert_eq!(index.stats["cache"], "created");
     }
 
     #[test]
@@ -459,6 +600,7 @@ mod tests {
         assert_eq!(same.stats["reused"], 2);
         assert_eq!(same.stats["parsed"], 0);
         assert_eq!(same.stats["cache_written"], false);
+        assert_eq!(same.stats["cache"], "loaded");
         assert_eq!(same.files[0].hash, initial.files[0].hash);
         script(&root, "B.luau", b"return 3");
         let edit = build(&root, &cache, false).unwrap();
@@ -497,6 +639,7 @@ mod tests {
         let rebuilt = build(&root, &cache, false).unwrap();
         assert!(!rebuilt.warnings.is_empty());
         assert_eq!(rebuilt.stats["parsed"], 1);
+        assert_eq!(rebuilt.stats["cache"], "recovered");
         assert_eq!(build(&root, &cache, false).unwrap().stats["reused"], 1);
         let other = temp.path().join("Other Place");
         script(&other, "Main.lua", b"return true");
@@ -512,6 +655,48 @@ mod tests {
         assert_eq!(clean.files[0].path, "Main.lua");
         assert_eq!(clean.files.len(), 1);
         assert_eq!(fs::read_dir(cache).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn older_schema_cache_is_replaced_in_place_and_other_files_stay() {
+        let (_temp, root, cache) = game();
+        script(&root, "Main.lua", b"return true");
+        let file = cache_path(&root.canonicalize().unwrap(), &cache).unwrap();
+        // A 0.3 cache: same name, schema 1, record shape that may no longer parse.
+        fs::write(
+            &file,
+            b"braindead-luau 1 abc def\n{\"path\":\"Main.lua\"}\n",
+        )
+        .unwrap();
+        let unrelated = cache.join("luau-v0.cache");
+        fs::write(&unrelated, b"kept").unwrap();
+        let upgraded = build(&root, &cache, false).unwrap();
+        assert_eq!(upgraded.stats["cache"], "upgraded");
+        assert_eq!(upgraded.stats["parsed"], 1);
+        assert_eq!(upgraded.stats["cache_written"], true);
+        assert!(upgraded.warnings.is_empty(), "{:?}", upgraded.warnings);
+        let head = fs::read_to_string(&file).unwrap();
+        assert!(head.starts_with(&format!("{MAGIC} {SCHEMA} ")));
+        let loaded = build(&root, &cache, false).unwrap();
+        assert_eq!(loaded.stats["cache"], "loaded");
+        assert_eq!(loaded.stats["reused"], 1);
+        assert_eq!(fs::read(&unrelated).unwrap(), b"kept");
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_folder_in_place_of_the_cache_is_left_alone() {
+        let (_temp, root, cache) = game();
+        script(&root, "Main.lua", b"return true");
+        let file = cache_path(&root.canonicalize().unwrap(), &cache).unwrap();
+        fs::create_dir(&file).unwrap();
+        fs::write(file.join("inside"), b"kept").unwrap();
+        let index = build(&root, &cache, false).unwrap();
+        assert_eq!(index.files.len(), 1);
+        assert_eq!(index.stats["cache"], "ignored");
+        assert_eq!(index.stats["cache_written"], false);
+        assert!(!index.warnings.is_empty());
+        assert_eq!(fs::read(file.join("inside")).unwrap(), b"kept");
     }
 
     #[test]
@@ -531,6 +716,219 @@ mod tests {
         assert_eq!(index.files.len(), 1);
         assert_eq!(index.files[0].path, "good.lua");
         assert_eq!(index.warnings.len(), 2);
+    }
+
+    #[test]
+    fn verified_source_matches_the_index_for_every_indexed_file() {
+        let (_temp, root, cache) = game();
+        for (path, data) in [
+            ("src/server/Shop.server.luau", &b"return {}\r\n"[..]),
+            (
+                "src/shared/Bom.luau",
+                "\u{feff}--!strict\nreturn 1\n".as_bytes(),
+            ),
+            ("src/packages/Nested.lua", b"return 2"),
+            ("misc/Other.LUAU", b"-- a\r\n-- b\r\nreturn 3"),
+            ("Empty.lua", b""),
+            ("Big.luau", &vec![b'-'; MAX_SOURCE as usize]),
+        ] {
+            script(&root, path, data);
+        }
+        let index = build(&root, &cache, false).unwrap();
+        assert_eq!(index.files.len(), 6);
+        for file in &index.files {
+            let text = verified_source(&root, &file.path).unwrap();
+            assert!(!text.contains("\r\n"));
+            assert_eq!(blake3::hash(text.as_bytes()).to_hex().as_str(), file.hash);
+        }
+        assert!(
+            verified_source(&root, "src/shared/Bom.luau")
+                .unwrap()
+                .starts_with('\u{feff}')
+        );
+    }
+
+    #[test]
+    fn verified_source_rejects_everything_the_index_would_not_supply() {
+        let (temp, root, cache) = game();
+        script(&root, "src/server/Pricing.luau", b"return 1");
+        script(&temp.path().join("outside"), "x.lua", b"return 0");
+        for path in [
+            "Packages/Dep.luau",
+            "Packages/Nested/Dep.luau",
+            "src/node_modules/Dep.lua",
+            "src/VENDOR/Dep.lua",
+            ".git/Hook.lua",
+            ".braindead/Leak.luau",
+            "src/.vscode/x.lua",
+            "readme.md",
+            "src/Folder.lua/Inner.lua",
+        ] {
+            script(&root, path, b"return {}");
+        }
+        script(&root, "not-text.lua", &[0xff, 0xfe]);
+        File::create(root.join("large.luau"))
+            .unwrap()
+            .set_len(MAX_SOURCE + 1)
+            .unwrap();
+        let indexed: Vec<_> = build(&root, &cache, false)
+            .unwrap()
+            .files
+            .into_iter()
+            .map(|f| f.path)
+            .collect();
+        assert_eq!(
+            indexed,
+            ["src/Folder.lua/Inner.lua", "src/server/Pricing.luau"]
+        );
+        let absolute = root.join("src/server/Pricing.luau").display().to_string();
+        let slashed = absolute.replace('\\', "/");
+        let deep = "a/".repeat(MAX_DEPTH + 1) + "x.lua";
+        let long = format!("{}.lua", "a".repeat(MAX_PATH));
+        for path in [
+            "",
+            "/",
+            "/src/server/Pricing.luau",
+            "../outside/x.lua",
+            "src/../../outside/x.lua",
+            "src/server/../server/Pricing.luau",
+            "./src/server/Pricing.luau",
+            "src/./server/Pricing.luau",
+            "src//server/Pricing.luau",
+            "src/server/Pricing.luau/",
+            "src\\server\\Pricing.luau",
+            "src/server\\Pricing.luau",
+            &absolute,
+            &slashed,
+            "C:src/server/Pricing.luau",
+            "src/server/Pricing.luau:stream",
+            "src/server/Pricing.luau::$DATA",
+            "src/server/Pricing.luau.",
+            "src/server/Pricing.luau ",
+            "src/server/Pricing.luau\0",
+            "src/server/Pricing.luau\n",
+            "SRC/server/Pricing.luau",
+            "src/server/pricing.luau",
+            "src/server/Pricing.LUAU",
+            "src/server/Missing.luau",
+            "src/server",
+            "src/Folder.lua",
+            "Packages/Dep.luau",
+            "Packages/Nested/Dep.luau",
+            "PACKAGES/Dep.luau",
+            "src/node_modules/Dep.lua",
+            "src/VENDOR/Dep.lua",
+            "src/vendor/Dep.lua",
+            ".git/Hook.lua",
+            ".braindead/Leak.luau",
+            "src/.vscode/x.lua",
+            "readme.md",
+            &deep,
+            &long,
+        ] {
+            let err = verified_source(&root, path).unwrap_err().to_string();
+            assert_eq!(err, REJECT, "{path:?}");
+        }
+        let err = verified_source(&root, "not-text.lua")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("UTF-8"), "{err}");
+        let err = verified_source(&root, "large.luau")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("4 MiB"), "{err}");
+        assert!(verified_source(&root.join("missing"), "x.lua").is_err());
+        assert_eq!(
+            verified_source(&root, "src/Folder.lua/Inner.lua").unwrap(),
+            "return {}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verified_source_refuses_short_names_and_junctions_on_windows() {
+        use std::process::Command;
+        let (temp, root, _cache) = game();
+        script(&root, "LongDirectoryName/LongScriptName.luau", b"return 1");
+        assert!(verified_source(&root, "LongDirectoryName/LongScriptName.luau").is_ok());
+        // 8.3 names exist only where the volume generates them.
+        if root.join("LONGDI~1").exists() {
+            for path in [
+                "LONGDI~1/LongScriptName.luau",
+                "LongDirectoryName/LONGSC~1.LUA",
+            ] {
+                assert_eq!(
+                    verified_source(&root, path).unwrap_err().to_string(),
+                    REJECT
+                );
+            }
+        }
+        let outside = temp.path().join("outside");
+        script(&outside, "deep/Secret.lua", b"return 0");
+        let status = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.join("Joined"))
+            .arg(&outside)
+            .output()
+            .unwrap();
+        assert!(status.status.success());
+        for path in ["Joined/deep/Secret.lua", "Joined/deep/../deep/Secret.lua"] {
+            assert_eq!(
+                verified_source(&root, path).unwrap_err().to_string(),
+                REJECT
+            );
+        }
+        let (_t2, root2, _c2) = game();
+        assert!(
+            Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(root2.join("src"))
+                .arg(&outside)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(verified_source(&root2, "src/deep/Secret.lua").is_err());
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn verified_source_refuses_linked_folders_and_files_at_any_depth() {
+        #[cfg(unix)]
+        use std::os::unix::fs::{symlink as symlink_dir, symlink as symlink_file};
+        #[cfg(windows)]
+        use std::os::windows::fs::{symlink_dir, symlink_file};
+        let (temp, root, _cache) = game();
+        let outside = temp.path().join("outside");
+        script(&outside, "deep/Secret.lua", b"return 0");
+        fs::create_dir_all(root.join("src/server")).unwrap();
+        let result = symlink_dir(&outside, root.join("src/server/link"));
+        #[cfg(windows)]
+        if result
+            .as_ref()
+            .is_err_and(|e| e.raw_os_error() == Some(1314))
+        {
+            return;
+        }
+        result.unwrap();
+        symlink_file(outside.join("deep/Secret.lua"), root.join("src/Alias.lua")).unwrap();
+        let real = temp.path().join("real");
+        script(&real, "Inner.lua", b"return 1");
+        symlink_dir(&real, root.join("top")).unwrap();
+        for path in [
+            "src/server/link/deep/Secret.lua",
+            "src/Alias.lua",
+            "top/Inner.lua",
+        ] {
+            assert_eq!(
+                verified_source(&root, path).unwrap_err().to_string(),
+                REJECT
+            );
+        }
+        let redirect = temp.path().join("redirect");
+        symlink_dir(&root, &redirect).unwrap();
+        assert!(verified_source(&redirect, "src/Alias.lua").is_err());
     }
 
     #[cfg(any(unix, windows))]

@@ -9,6 +9,38 @@ use std::{
 use serde_json::{Value, json};
 
 #[test]
+fn budgeted_project_tools_over_stdio() {
+    let game = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        game.path().join("Prices.luau"),
+        "local Prices = {}\nfunction Prices.quote() return 10 end\nreturn Prices",
+    )
+    .unwrap();
+    std::fs::write(
+        game.path().join("Shop.server.luau"),
+        "local Prices = require(script.Parent.Prices)",
+    )
+    .unwrap();
+    with_server(game.path(), home.path(), false, |call| {
+        let reply = call("brief", json!({"query":"Prices.quote","budget":600}));
+        assert_eq!(reply["isError"], false, "{reply}");
+        let result = &reply["structuredContent"];
+        assert!(result.to_string().len() <= 1800);
+        assert!(result.to_string().contains("Prices.luau"));
+        let impact = call("impact", json!({"path":"Prices.luau","depth":1}));
+        assert_eq!(impact["structuredContent"]["total"], 1, "{impact}");
+        assert!(
+            impact["structuredContent"]["impact"]
+                .to_string()
+                .contains("Shop.server.luau")
+        );
+        let audit = call("audit", json!({"limit":2}));
+        assert!(audit["structuredContent"]["findings"].is_array(), "{audit}");
+    });
+}
+
+#[test]
 fn stdio_with_initialize() {
     agent_round_trip(false);
 }
@@ -106,7 +138,7 @@ fn run_server(game: &Path, home: &Path, modern: bool, test: impl FnOnce(&mut Cal
     let tools = list["tools"].as_array().unwrap();
     let expected = [
         "context", "search", "save", "update", "get", "link", "unlink", "feedback", "review",
-        "learn", "index", "code", "graph", "source",
+        "learn", "index", "code", "graph", "source", "impact", "audit", "brief",
     ];
     assert_eq!(tools.len(), expected.len());
     for name in expected {
@@ -137,6 +169,12 @@ fn global_memory_works_without_initializing_or_writing_to_the_game() {
         assert_eq!(entry["scope"], "global", "{saved}");
         let read = call("get", json!({"id":entry["id"]}));
         assert_eq!(read["structuredContent"]["text"], entry["text"]);
+        let global = call("context", json!({"query":"CharacterAdded", "budget":400}));
+        assert_eq!(global["isError"], false, "{global}");
+        let content = &global["structuredContent"];
+        assert_eq!(content["files"], json!([]));
+        assert_eq!(content["memories"][0]["id"], entry["id"]);
+        assert!(!content["warnings"].as_array().unwrap().is_empty());
         let denied = call(
             "save",
             json!({

@@ -626,11 +626,14 @@ fn linked_memories_follow_their_file_and_stay_in_their_game() {
 
     assert_eq!(
         a.file(PRICING)["memories"],
-        json!([{"id":note,"title":"Bulk discount rounds down","source_status":"unchanged"}])
+        json!([{"id":note,"scope":"project","title":"Bulk discount rounds down","source_status":"unchanged"}])
     );
     let shop = a.file(SHOP);
     assert_eq!(shop["memories"].as_array().unwrap().len(), 1);
     assert_eq!(shop["memories"][0]["id"], personal);
+    assert_eq!(shop["memories"][0]["scope"], "private");
+    let filtered = a.run(&["code", "--path", SHOP, "--scope", "project"]);
+    assert_eq!(filtered["files"][0]["memories"], json!([]));
     assert_eq!(a.file(CATALOG)["memories"], json!([]));
 
     // Same home, same relative paths, different game: nothing crosses over.

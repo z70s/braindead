@@ -1,0 +1,1116 @@
+//! Task brief from the current index and stored notes. No source body is returned.
+//!
+//! The budget is a hard ceiling, not a target. Weak evidence is left out
+//! instead of padding the brief: a focused query yields the few notes and
+//! files that actually match, with complete core statements, so the reader
+//! rarely needs a follow-up lookup.
+use super::{
+    graph::{Edge, confidence_rank},
+    index::{Index, Source},
+};
+use crate::{Args, recall, store::Store};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashSet};
+
+/// Runtime and test adapters supply compact, already scoped observations.
+/// Never put a raw transcript or a player identifier in these fields.
+pub(super) struct Observation<'a> {
+    pub reference: &'a str,
+    pub status: &'a str,
+    pub summary: &'a str,
+}
+
+/// Cut at a sentence end, else at a word end, so a kept statement stays whole.
+/// Returns the text and whether anything was cut.
+fn core(text: &str, bytes: usize) -> (String, bool) {
+    let text = text.trim();
+    if text.len() <= bytes {
+        return (text.to_owned(), false);
+    }
+    let mut end = bytes.saturating_sub(3);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let head = &text[..end];
+    let sentence = head
+        .char_indices()
+        .filter(|&(i, c)| {
+            matches!(c, '.' | '!' | '?' | ';' | '\n')
+                && text[i + c.len_utf8()..].starts_with(char::is_whitespace)
+        })
+        .map(|(i, c)| i + c.len_utf8())
+        .next_back();
+    let cut = match sentence {
+        Some(i) if i * 2 >= end => i,
+        _ => head
+            .rfind(char::is_whitespace)
+            .filter(|&i| i * 3 >= end * 2)
+            .unwrap_or(end),
+    };
+    (format!("{}…", text[..cut].trim_end()), true)
+}
+
+fn clip(text: &str, bytes: usize) -> String {
+    core(text, bytes).0
+}
+
+// Bytes kept back for the follow-up hints, returned before they are added.
+const NEXT_RESERVE: usize = 180;
+
+// Reserve the longest possible metadata first. Every insertion is measured
+// after JSON escaping, so a quote, a control character or an emoji cannot
+// make the final compact representation exceed the caller's byte limit.
+struct Pack {
+    body: Value,
+    left: usize,
+    reserve: usize,
+    partial: bool,
+}
+
+impl Pack {
+    fn new(budget: usize) -> Result<Self> {
+        ensure!(
+            (128..=16_000).contains(&budget),
+            "Use a budget between 128 and 16000"
+        );
+        let body = json!({
+            "budget":budget,"estimated_tokens":budget,"partial":false,
+            "files":[],"memories":[],"tests":[],"graph":[],"warnings":[],"next":[]
+        });
+        let left = (budget * 3).saturating_sub(serde_json::to_vec(&body)?.len());
+        let reserve = NEXT_RESERVE.min(left / 4);
+        Ok(Self {
+            left: left - reserve,
+            reserve,
+            body,
+            partial: false,
+        })
+    }
+
+    /// Push the full item, else its compact form. Returns whether one fit.
+    fn push(&mut self, section: &str, full: Value, compact: Option<Value>) -> Result<bool> {
+        let list = self.body[section]
+            .as_array_mut()
+            .context("Unknown brief section")?;
+        for item in std::iter::once(full).chain(compact) {
+            let cost = serde_json::to_vec(&item)?.len() + usize::from(!list.is_empty());
+            if cost <= self.left {
+                self.left -= cost;
+                list.push(item);
+                return Ok(true);
+            }
+            self.partial = true;
+        }
+        Ok(false)
+    }
+
+    fn finish(mut self, hints: Vec<String>) -> Result<Value> {
+        self.left += self.reserve;
+        self.body["partial"] = json!(self.partial);
+        if self.partial {
+            let hints = if hints.is_empty() {
+                vec!["get --id ID".to_owned()]
+            } else {
+                hints
+            };
+            for hint in hints {
+                self.push("next", json!(hint), None)?;
+            }
+        }
+        if self.body["next"].as_array().is_none_or(Vec::is_empty) {
+            self.body.as_object_mut().unwrap().remove("next");
+        }
+        // The estimate itself can shrink by a digit at e.g. 1000 -> 999.
+        loop {
+            let estimate = serde_json::to_vec(&self.body)?.len().div_ceil(3);
+            if self.body["estimated_tokens"] == estimate {
+                break;
+            }
+            self.body["estimated_tokens"] = json!(estimate);
+        }
+        Ok(self.body)
+    }
+}
+
+struct Query {
+    terms: BTreeSet<String>,
+    exact: String,
+}
+
+impl Query {
+    fn new(raw: &str) -> Self {
+        Self {
+            terms: recall::signals(raw),
+            exact: raw.trim().to_lowercase(),
+        }
+    }
+    fn score(&self, text: &str) -> usize {
+        if self.exact.is_empty() {
+            return 0;
+        }
+        let exact = usize::from(text.to_lowercase() == self.exact) * 30;
+        let fields = recall::signals(text);
+        exact
+            + self
+                .terms
+                .intersection(&fields)
+                .map(|w| if w.starts_with('@') { 2 } else { 7 })
+                .sum::<usize>()
+    }
+}
+
+/// Section sizes. The defaults keep a typical brief at a few hundred tokens;
+/// an explicit limit asks for more.
+struct Caps {
+    memories: usize,
+    tests: usize,
+    files: usize,
+    graph: usize,
+    warnings: usize,
+}
+
+impl Caps {
+    fn new(limit: Option<usize>) -> Self {
+        match limit {
+            None => Self {
+                memories: 3,
+                tests: 2,
+                files: 2,
+                graph: 1,
+                warnings: 2,
+            },
+            Some(n) => Self {
+                memories: n,
+                tests: n,
+                files: n,
+                graph: n,
+                warnings: n.min(4),
+            },
+        }
+    }
+}
+
+// The best note may carry more text than later ones.
+const NOTE_BYTES: [usize; 3] = [520, 420, 320];
+const NOTE_COMPACT: usize = 150;
+// A weaker hit than this is noise: one broad concept or a stray word.
+const MIN_NOTE_SCORE: i64 = 50;
+const MIN_FILE_SCORE: usize = 14;
+
+fn is_test(path: &str) -> bool {
+    path.to_ascii_lowercase().split(['/', '.']).any(|s| {
+        matches!(
+            s,
+            "spec" | "specs" | "test" | "tests" | "playtest" | "playtests"
+        )
+    })
+}
+
+fn direction(action: &str) -> Option<&'static str> {
+    match action {
+        "FireServer" | "InvokeServer" | "OnServerEvent" | "OnServerInvoke" => {
+            Some("client->server")
+        }
+        "FireClient" | "FireAllClients" | "InvokeClient" | "OnClientEvent" | "OnClientInvoke" => {
+            Some("server->client")
+        }
+        _ => None,
+    }
+}
+
+fn remote_score(q: &Query, r: &super::luau::Remote) -> usize {
+    q.score(&r.name) + q.score(&r.action) + q.score(&r.class)
+}
+
+fn relevance(file: &Source, q: &Query) -> usize {
+    let symbols = file.facts.symbols.iter().map(|s| q.score(&s.name));
+    let remotes = file.facts.remotes.iter().map(|r| remote_score(q, r));
+    let imports = file.facts.requires.iter().map(|r| q.score(&r.expr));
+    3 * q.score(&file.path)
+        + 4 * symbols.chain(remotes).max().unwrap_or_default()
+        + imports.max().unwrap_or_default()
+}
+
+fn public(kind: &str) -> bool {
+    !kind.starts_with("local")
+}
+
+/// How a file is shown. `Hit` matched the task, `Target` is the requested
+/// path, `Neighbor` is only reachable over one graph edge.
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Target,
+    Hit,
+    Neighbor,
+    Diagnostic,
+}
+
+// Only matched names carry lines. A file without a matching anchor gets no
+// line, so nobody opens it at an arbitrary place.
+fn code_row(
+    file: &Source,
+    q: &Query,
+    role: Role,
+    cap: usize,
+    covered: &HashSet<(&str, &str)>,
+) -> (Value, Value) {
+    let facts = &file.facts;
+    let mut row = json!({"path":file.path,"side":file.side});
+    if is_test(&file.path) {
+        row["test"] = json!(true);
+    }
+    if let Some(diag) = facts.diagnostics.first() {
+        row["diagnostic"] = json!(clip(diag, 120));
+    }
+    if matches!(role, Role::Neighbor | Role::Diagnostic) {
+        return (row.clone(), row);
+    }
+    let mut symbols: Vec<_> = facts
+        .symbols
+        .iter()
+        .map(|s| (q.score(&s.name), s))
+        .filter(|(score, _)| *score > 0)
+        .collect();
+    symbols.sort_by_key(|(score, s)| (std::cmp::Reverse(*score), !public(&s.kind), s.line));
+    let mut remotes: Vec<_> = facts
+        .remotes
+        .iter()
+        .map(|r| (remote_score(q, r), r))
+        .filter(|(score, _)| *score > 0 || role == Role::Target)
+        .collect();
+    remotes.sort_by_key(|(score, r)| (std::cmp::Reverse(*score), r.line));
+    let mut requires: Vec<_> = facts
+        .requires
+        .iter()
+        .filter(|r| !covered.contains(&(file.path.as_str(), r.expr.as_str())))
+        .map(|r| (q.score(&r.expr), r))
+        .filter(|(score, _)| *score > 0)
+        .collect();
+    requires.sort_by_key(|(score, r)| (std::cmp::Reverse(*score), r.line));
+
+    let best = symbols
+        .first()
+        .map(|(s, x)| (*s, x.line))
+        .into_iter()
+        .chain(remotes.first().map(|(s, x)| (*s, x.line)))
+        .chain(requires.first().map(|(s, x)| (*s, x.line)))
+        .filter(|(score, _)| *score > 0)
+        .max_by_key(|&(score, line)| (score, std::cmp::Reverse(line)));
+    if let Some((_, line)) = best {
+        row["line"] = json!(line);
+    }
+    let short = row.clone();
+    // Without a matching name, name the file's own declarations instead.
+    let shown: Vec<_> = if symbols.is_empty() {
+        let n = if role == Role::Target { cap } else { 2 };
+        facts
+            .symbols
+            .iter()
+            .filter(|s| public(&s.kind))
+            .take(n)
+            .collect()
+    } else {
+        symbols.iter().take(cap).map(|(_, s)| *s).collect()
+    };
+    if !shown.is_empty() {
+        row["symbols"] = shown
+            .iter()
+            .map(|s| json!({"name":s.name,"kind":s.kind,"line":s.line}))
+            .collect();
+    }
+    if !remotes.is_empty() {
+        row["remotes"] = remotes
+            .iter()
+            .take(cap)
+            .map(|(_, r)| {
+                let mut item = json!({"name":r.name,"action":r.action,"line":r.line});
+                if let Some(flow) = direction(&r.action) {
+                    item["direction"] = json!(flow);
+                }
+                if r.dynamic {
+                    item["dynamic"] = json!(true);
+                }
+                item
+            })
+            .collect();
+    }
+    if !requires.is_empty() {
+        row["requires"] = requires
+            .iter()
+            .take(cap)
+            .map(|(_, r)| {
+                let mut item = json!({"name":r.expr,"line":r.line});
+                if r.dynamic {
+                    item["dynamic"] = json!(true);
+                }
+                item
+            })
+            .collect();
+    }
+    (row, short)
+}
+
+fn stale(note: &Value) -> bool {
+    matches!(
+        note["source_status"].as_str(),
+        Some("changed" | "unavailable")
+    )
+}
+
+// Fixes, rules and test evidence decide a task more often than background.
+fn kind_weight(kind: &str) -> i64 {
+    match kind {
+        "fix" => 135,
+        "rule" => 130,
+        "playtest" => 125,
+        "decision" => 110,
+        "knowledge" => 100,
+        _ => 90,
+    }
+}
+
+fn rank(note: &Value) -> i64 {
+    let score = note["score"].as_i64().unwrap_or(0).max(0);
+    let ranked = score * kind_weight(note["kind"].as_str().unwrap_or_default()) / 100;
+    if stale(note) { ranked * 3 / 5 } else { ranked }
+}
+
+/// Returns a full row, a compact row and whether the text was cut.
+fn memory_row(note: &Value, bytes: usize) -> (Value, Value, bool) {
+    let text = note["text"].as_str().unwrap_or_default();
+    let (body, cut) = core(text, bytes);
+    let cut = cut || note["truncated"] == true;
+    let mut row = json!({"id":note["id"],"scope":note["scope"],"kind":note["kind"],"text":body});
+    let title = note["title"].as_str().unwrap_or_default().trim();
+    if !title.is_empty() && !text.to_lowercase().contains(&title.to_lowercase()) {
+        row["title"] = json!(clip(title, 80));
+    }
+    if let Some(path) = note["path"].as_str() {
+        row["path"] = json!(path);
+    }
+    if stale(note) {
+        row["source_status"] = note["source_status"].clone();
+    }
+    let mut short = row.clone();
+    short["text"] = json!(clip(text, NOTE_COMPACT));
+    short.as_object_mut().unwrap().remove("title");
+    if cut {
+        row["truncated"] = json!(true);
+    }
+    if text.len() > NOTE_COMPACT || note["truncated"] == true {
+        short["truncated"] = json!(true);
+    }
+    (row, short, cut)
+}
+
+/// Pick the notes worth reading. With a query only real matches count, and
+/// a hit far below the best one is dropped. Returns the picks and whether
+/// more strong notes exist than the cap allows.
+fn select<'a>(
+    notes: &[&'a Value],
+    path: Option<&str>,
+    ranked: bool,
+    cap: usize,
+) -> (Vec<&'a Value>, bool) {
+    let direct = |n: &Value| path.is_some() && n["path"].as_str() == path;
+    if !ranked {
+        return (notes.iter().copied().take(cap).collect(), notes.len() > cap);
+    }
+    let mut order: Vec<_> = notes.to_vec();
+    order.sort_by_key(|n| (!direct(n), std::cmp::Reverse(rank(n))));
+    let best = order.iter().map(|n| rank(n)).max().unwrap_or(0);
+    let strong: Vec<_> = order
+        .into_iter()
+        .filter(|n| {
+            direct(n)
+                || n["score"].as_i64().unwrap_or(0) >= MIN_NOTE_SCORE
+                    && (rank(n) * 100 >= best * 40
+                        || n["scope"] == "global" && rank(n) * 100 >= best * 15)
+        })
+        .collect();
+    // Follow one link from the best note when the target also matched.
+    let mut picked: Vec<_> = strong.iter().copied().take(cap).collect();
+    if let Some(top) = picked.first().copied()
+        && picked.len() < cap
+    {
+        let links: Vec<_> = top["links"].as_array().into_iter().flatten().collect();
+        if let Some(linked) = notes
+            .iter()
+            .find(|n| links.contains(&&n["id"]) && !picked.iter().any(|p| p["id"] == n["id"]))
+        {
+            picked.push(*linked);
+        }
+    }
+    let more = strong.len() > picked.len();
+    (picked, more)
+}
+
+pub fn run(
+    store: &Store,
+    idx: &Index,
+    edges: &[Edge],
+    args: &Args,
+    budget: usize,
+) -> Result<Value> {
+    with_observations(store, idx, edges, args, budget, &[])
+}
+
+pub(super) fn with_observations(
+    store: &Store,
+    idx: &Index,
+    edges: &[Edge],
+    args: &Args,
+    budget: usize,
+    observations: &[Observation<'_>],
+) -> Result<Value> {
+    compose(idx, edges, args, budget, observations, |command, query| {
+        recall::recall(store, command, query)
+    })
+}
+
+fn compose(
+    idx: &Index,
+    edges: &[Edge],
+    args: &Args,
+    budget: usize,
+    observations: &[Observation<'_>],
+    retrieve: impl FnOnce(&str, &Args) -> Result<Value>,
+) -> Result<Value> {
+    let mut pack = Pack::new(budget)?;
+    if let Some(limit) = args.limit {
+        ensure!((1..=50).contains(&limit), "Use a limit between 1 and 50");
+    }
+    let caps = Caps::new(args.limit);
+    let path = args.path.as_ref().map(|p| p.replace('\\', "/"));
+    let path = path.as_deref();
+    if let Some(p) = path {
+        ensure!(
+            idx.files.iter().any(|f| f.path == p),
+            "Not an indexed Luau file in this game"
+        );
+    }
+    let query = args.query.as_deref().unwrap_or_default().trim();
+    ensure!(query.len() <= 1024, "Query too long");
+    let seed = if query.is_empty() {
+        path.and_then(|p| p.rsplit('/').next())
+            .and_then(|p| p.split('.').next())
+            .unwrap_or_default()
+    } else {
+        query
+    };
+    let q = Query::new(seed);
+    // A focused task searches: only matching notes, no pinned background.
+    let focused = q.terms.iter().any(|t| !t.starts_with('@'));
+    let recall_args = Args {
+        query: Some(seed.to_owned()),
+        scope: args.scope.clone(),
+        limit: Some(if focused { 16 } else { 8 }),
+        ..Default::default()
+    };
+    let memories = retrieve(if focused { "search" } else { "context" }, &recall_args)?;
+    let notes: Vec<_> = memories["results"]
+        .as_array()
+        .context("No recall results")?
+        .iter()
+        .filter(|m| args.scope.as_deref().is_none_or(|s| m["scope"] == s))
+        .collect();
+    let (playtests, advice): (Vec<&Value>, Vec<&Value>) =
+        notes.iter().copied().partition(|m| m["kind"] == "playtest");
+    let (advice, more_advice) = select(&advice, path, focused, caps.memories);
+    let (playtests, more_tests) = select(&playtests, path, focused, caps.tests);
+    let mut partial = more_advice || more_tests;
+
+    // Files: the requested path, then real matches, then one hop.
+    let anchors: HashSet<&str> = advice
+        .iter()
+        .chain(&playtests)
+        .filter_map(|m| m["path"].as_str())
+        .collect();
+    let mut hits: Vec<(usize, &Source)> = idx
+        .files
+        .iter()
+        .filter(|f| Some(f.path.as_str()) != path)
+        .filter_map(|f| {
+            let score = if focused {
+                relevance(f, &q) + usize::from(anchors.contains(f.path.as_str())) * MIN_FILE_SCORE
+            } else {
+                usize::from(path.is_none() && !f.facts.diagnostics.is_empty())
+            };
+            (score > 0).then_some((score, f))
+        })
+        .collect();
+    hits.sort_by_key(|(s, f)| (std::cmp::Reverse(*s), !is_test(&f.path), f.path.as_str()));
+    let best = hits.first().map_or(0, |(s, _)| *s);
+    let mut chosen: Vec<(Role, &Source)> = idx
+        .files
+        .iter()
+        .filter(|f| Some(f.path.as_str()) == path)
+        .map(|f| (Role::Target, f))
+        .collect();
+    let strong: Vec<_> = hits
+        .iter()
+        .filter(|(s, _)| !focused || *s >= MIN_FILE_SCORE && s * 100 >= best * 35)
+        .collect();
+    let room = caps.files.saturating_sub(chosen.len());
+    partial |= strong.len() > room;
+    let role = if focused { Role::Hit } else { Role::Diagnostic };
+    chosen.extend(strong.iter().take(room).map(|(_, f)| (role, *f)));
+
+    // Edges are deduplicated and kept only when they explain the task.
+    let target = |p: &str| Some(p) == path;
+    let mut seen = HashSet::new();
+    let mut links: Vec<&Edge> = Vec::new();
+    {
+        let mut candidates: Vec<_> = edges
+            .iter()
+            .filter(|e| {
+                let from = chosen.iter().any(|(_, f)| f.path == e.from);
+                let to =
+                    e.to.as_deref()
+                        .is_some_and(|t| chosen.iter().any(|(_, f)| f.path == t));
+                (from || to)
+                    && (q.score(&e.name) > 0
+                        || from && to
+                        || target(&e.from)
+                        || e.to.as_deref().is_some_and(target))
+            })
+            .collect();
+        candidates.sort_by_key(|e| {
+            (
+                std::cmp::Reverse(q.score(&e.name)),
+                confidence_rank(&e.confidence),
+                e.from.as_str(),
+                e.line,
+            )
+        });
+        for e in candidates {
+            if seen.insert((&e.from, &e.to, &e.kind, &e.name)) {
+                links.push(e);
+            }
+        }
+    }
+    partial |= links.len() > caps.graph;
+    links.truncate(caps.graph);
+    for e in &links {
+        if chosen.len() >= caps.files {
+            break;
+        }
+        for p in std::iter::once(e.from.as_str()).chain(e.to.as_deref()) {
+            if chosen.len() < caps.files
+                && !chosen.iter().any(|(_, f)| f.path == p)
+                && let Some(f) = idx.files.iter().find(|f| f.path == p)
+            {
+                chosen.push((Role::Neighbor, f));
+            }
+        }
+    }
+    let covered: HashSet<(&str, &str)> = links
+        .iter()
+        .filter(|e| e.to.is_some())
+        .map(|e| (e.from.as_str(), e.name.as_str()))
+        .collect();
+
+    let mut warnings: Vec<&str> = Vec::new();
+    for w in idx.warnings.iter().map(String::as_str).chain(
+        memories["warnings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str),
+    ) {
+        if !warnings.contains(&w) {
+            warnings.push(w);
+        }
+    }
+    partial |= warnings.len() > caps.warnings;
+
+    // Failed runs first: they are what a task must fix.
+    let mut runs: Vec<_> = observations.iter().collect();
+    runs.sort_by_key(|o| {
+        !matches!(
+            o.status.to_ascii_lowercase().as_str(),
+            "failed" | "fail" | "error" | "errored" | "crashed" | "timeout"
+        )
+    });
+    partial |= runs.len() > caps.tests;
+
+    // Build rows, then fill in two rounds so a tight budget still sees the
+    // best item of every section before the second-best of any.
+    let cap = (budget / 250).clamp(2, 6);
+    let mut hints = Vec::new();
+    type Rows<'a> = Vec<(&'a str, Vec<(Value, Option<Value>)>)>;
+    let mut rows: Rows<'_> = Vec::new();
+    rows.push((
+        "warnings",
+        warnings
+            .iter()
+            .take(caps.warnings)
+            .map(|w| (json!(clip(w, 120)), None))
+            .collect(),
+    ));
+    let mut evidence = Vec::new();
+    for o in runs.iter().take(caps.tests) {
+        let (summary, cut) = core(o.summary, 180);
+        partial |= cut;
+        evidence.push((
+            json!({"ref":o.reference,"status":o.status,"summary":summary}),
+            None,
+        ));
+    }
+    let mut note_rows = |list: &[&Value], room: usize| {
+        let mut out = Vec::new();
+        for (i, note) in list.iter().take(room).enumerate() {
+            let (full, short, cut) = memory_row(note, NOTE_BYTES[i.min(2)]);
+            if cut && let Some(id) = note["id"].as_str() {
+                partial = true;
+                if hints.len() < 2 {
+                    hints.push(format!("get --id {id}"));
+                }
+            }
+            out.push((full, Some(short)));
+        }
+        out
+    };
+    let advice_rows = note_rows(&advice, caps.memories);
+    evidence.extend(note_rows(
+        &playtests,
+        caps.tests.saturating_sub(evidence.len()),
+    ));
+    rows.push(("memories", advice_rows));
+    rows.push(("tests", evidence));
+    rows.push((
+        "files",
+        chosen
+            .iter()
+            .map(|(role, f)| {
+                let (full, short) = code_row(f, &q, *role, cap, &covered);
+                (full, Some(short))
+            })
+            .collect(),
+    ));
+    rows.push((
+        "graph",
+        links
+            .iter()
+            .map(|e| {
+                let mut row =
+                    json!({"from":e.from,"to":e.to,"kind":e.kind,"name":e.name,"line":e.line});
+                if e.to.is_none() {
+                    row.as_object_mut().unwrap().remove("to");
+                }
+                if e.confidence != super::graph::RESOLVED {
+                    row["confidence"] = json!(e.confidence);
+                }
+                (row, None)
+            })
+            .collect(),
+    ));
+    pack.partial = partial;
+    for round in 0..2 {
+        for (section, items) in &mut rows {
+            let range = if round == 0 { 0..1 } else { 1..items.len() };
+            for i in range {
+                if let Some((full, short)) = items.get_mut(i) {
+                    pack.push(section, full.take(), short.take())?;
+                }
+            }
+        }
+    }
+    if focused && (more_advice || more_tests) {
+        hints.push(format!("search --query \"{}\"", clip(seed, 60)));
+    }
+    if focused && strong.len() > room {
+        hints.push(format!("code --query \"{}\"", clip(seed, 60)));
+    }
+    pack.finish(hints)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str) -> Source {
+        Source {
+            path: path.into(),
+            hash: "intentionally omitted".into(),
+            side: "shared".into(),
+            facts: Default::default(),
+        }
+    }
+
+    fn facts(file: &mut Source, value: Value) {
+        file.facts = serde_json::from_value(value).unwrap();
+    }
+
+    fn check_bytes(value: &Value, budget: usize) {
+        let bytes = serde_json::to_vec(value).unwrap().len();
+        assert!(
+            bytes <= budget * 3,
+            "{bytes} exceeds the budget of {budget} x 3"
+        );
+        assert_eq!(value["estimated_tokens"], bytes.div_ceil(3));
+    }
+
+    fn empty() -> Index {
+        Index {
+            files: vec![],
+            stats: json!({}),
+            warnings: vec![],
+        }
+    }
+
+    fn ask(query: &str) -> Args {
+        Args {
+            query: Some(query.into()),
+            ..Default::default()
+        }
+    }
+
+    fn ids(list: &Value) -> Vec<&str> {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["id"].as_str())
+            .collect()
+    }
+
+    #[test]
+    fn compact_json_respects_budget_after_escaping_and_unicode() {
+        assert!(Pack::new(127).is_err());
+        assert!(Pack::new(16001).is_err());
+        let text = "🧪\n\t\"Spielstand\"\\Münzen".repeat(30);
+        for budget in [128, 129, 150, 299, 500, 900, 999, 1000, 16000] {
+            let mut output = Pack::new(budget).unwrap();
+            for _ in 0..80 {
+                output
+                    .push(
+                        "memories",
+                        json!({"text":text}),
+                        Some(json!({"text":clip(&text,31)})),
+                    )
+                    .unwrap();
+            }
+            let result = output.finish(vec!["get --id x".into()]).unwrap();
+            check_bytes(&result, budget);
+            assert_eq!(result["partial"], true);
+            assert!(result["next"].is_array());
+        }
+    }
+
+    #[test]
+    fn core_keeps_whole_sentences_and_words() {
+        let text = "Grant the item before saving. Then acknowledge the receipt only after the write succeeded.";
+        assert_eq!(core(text, 200), (text.to_owned(), false));
+        let (cut, more) = core(text, 60);
+        assert!(more);
+        assert_eq!(cut, "Grant the item before saving.…");
+        let (cut, _) = core("alpha beta gamma delta epsilon", 20);
+        assert_eq!(cut, "alpha beta gamma…");
+        assert!(core("ääääääää", 7).0.len() <= 7);
+    }
+
+    #[test]
+    fn focused_query_searches_and_drops_weak_background() {
+        let mut command = String::new();
+        let result = compose(&empty(), &[], &ask("receipt retry"), 900, &[], |c, q| {
+            command = c.to_owned();
+            assert_eq!(q.query.as_deref(), Some("receipt retry"));
+            Ok(json!({"results":[
+                {"id":"k-1","kind":"knowledge","scope":"global","score":400,"title":"ProcessReceipt","text":"ProcessReceipt must return PurchaseGranted only after the save succeeded."},
+                {"id":"f-2","kind":"fix","scope":"project","score":330,"title":"Retry","text":"Retry UpdateAsync three times with backoff before NotProcessedYet."},
+                {"id":"d-3","kind":"decision","scope":"project","score":60,"title":"Colors","text":"Shop buttons are green."},
+                {"id":"h-4","kind":"handoff","scope":"project","score":0,"text":"Continue the lobby."}
+            ],"warnings":[]}))
+        })
+        .unwrap();
+        assert_eq!(command, "search");
+        // A fix outranks equally strong background knowledge.
+        assert_eq!(ids(&result["memories"]), ["f-2", "k-1"]);
+        assert!(!result.to_string().contains("green"));
+        assert!(!result.to_string().contains("lobby"));
+        assert_eq!(result["partial"], false);
+        assert!(result.get("next").is_none());
+        // The title already appears in the text and adds nothing.
+        assert!(result["memories"][1].get("title").is_none());
+        check_bytes(&result, 900);
+        assert!(result["estimated_tokens"].as_u64().unwrap() < 200);
+    }
+
+    #[test]
+    fn no_hits_give_an_almost_empty_brief() {
+        let mut f = file("src/server/Lobby.lua");
+        facts(
+            &mut f,
+            json!({"symbols":[{"name":"Lobby","kind":"module","line":1,"end_line":9}],
+                   "remotes":[],"requires":[],"diagnostics":[]}),
+        );
+        let idx = Index {
+            files: vec![f],
+            ..empty()
+        };
+        let result = compose(&idx, &[], &ask("pathfinding stairs"), 900, &[], |_, _| {
+            Ok(json!({"results":[]}))
+        })
+        .unwrap();
+        for section in ["files", "memories", "tests", "graph", "warnings"] {
+            assert_eq!(result[section], json!([]), "{section}");
+        }
+        assert!(result["estimated_tokens"].as_u64().unwrap() < 40);
+    }
+
+    #[test]
+    fn long_notes_keep_their_core_and_point_to_the_full_text() {
+        let long = format!(
+            "Never trust the client price. {}",
+            "The server recomputes every total from the catalog. ".repeat(20)
+        );
+        let result = compose(&empty(), &[], &ask("price"), 900, &[], |_, _| {
+            Ok(json!({"results":[
+                {"id":"r-1","kind":"rule","scope":"project","score":300,"title":"Price","text":long}
+            ]}))
+        })
+        .unwrap();
+        let text = result["memories"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("Never trust the client price."));
+        assert!(text.ends_with(".…"));
+        assert_eq!(result["memories"][0]["truncated"], true);
+        assert_eq!(result["partial"], true);
+        assert_eq!(result["next"], json!(["get --id r-1"]));
+        check_bytes(&result, 900);
+    }
+
+    #[test]
+    fn compact_brief_respects_scope_and_keeps_stale_warnings_and_links() {
+        let args = Args {
+            query: Some("Shop".into()),
+            scope: Some("project".into()),
+            ..Default::default()
+        };
+        let result = compose(&empty(), &[], &args, 900, &[], |_, q| {
+            assert_eq!(q.scope.as_deref(), Some("project"));
+            Ok(json!({"results":[
+                {"id":"p-1","kind":"fix","scope":"project","score":180,"title":"Shop","text":"Retry on timeout","source_status":"changed","links":["p-2"]},
+                {"id":"p-2","kind":"decision","scope":"project","score":20,"title":"Policy","text":"Three attempts"},
+                {"id":"l-3","kind":"playtest","scope":"private","score":200,"text":"Hidden"},
+                {"id":"p-4","kind":"playtest","scope":"project","score":100,"text":"Retry passed"}
+            ],"warnings":["1 note could not be read"]}))
+        })
+        .unwrap();
+        assert_eq!(result["memories"][0]["source_status"], "changed");
+        assert_eq!(result["memories"][1]["id"], "p-2");
+        assert_eq!(result["tests"][0]["id"], "p-4");
+        assert_eq!(result["warnings"], json!(["1 note could not be read"]));
+        assert!(!result.to_string().contains("Hidden"));
+        check_bytes(&result, 900);
+    }
+
+    #[test]
+    fn without_a_task_uses_context_and_lists_only_diagnostics() {
+        let mut broken = file("src/server/Broken.lua");
+        broken.facts.diagnostics = vec!["Parse error near 'end'".into()];
+        let idx = Index {
+            files: vec![file("src/a.lua"), broken, file("src/b.lua")],
+            ..empty()
+        };
+        let mut command = String::new();
+        let result = compose(&idx, &[], &Args::default(), 900, &[], |c, _| {
+            command = c.to_owned();
+            Ok(json!({"results":[
+                {"id":"h-1","kind":"handoff","scope":"project","text":"Next: wire the shop UI."}
+            ]}))
+        })
+        .unwrap();
+        assert_eq!(command, "context");
+        assert_eq!(ids(&result["memories"]), ["h-1"]);
+        let files = result["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0]["diagnostic"], "Parse error near 'end'");
+        assert!(files[0].get("line").is_none());
+    }
+
+    #[test]
+    fn weak_files_are_dropped_and_matches_carry_only_matching_names() {
+        let mut shop = file("src/server/ShopService.lua");
+        facts(
+            &mut shop,
+            json!({"symbols":[{"name":"ShopService","kind":"module","line":1,"end_line":90},
+                              {"name":"Grant","kind":"function","line":20,"end_line":30},
+                              {"name":"helper","kind":"local_function","line":40,"end_line":44},
+                              {"name":"PurchaseItem","kind":"function","line":50,"end_line":70}],
+                   "remotes":[],"requires":[{"expr":"script.Parent.Util","line":2,"dynamic":false}],
+                   "diagnostics":[]}),
+        );
+        let mut util = file("src/shared/Util.lua");
+        facts(
+            &mut util,
+            json!({"symbols":[{"name":"format","kind":"function","line":3,"end_line":5}],
+                   "remotes":[],"requires":[],"diagnostics":[]}),
+        );
+        let mut far = file("src/client/Inventory.lua");
+        facts(
+            &mut far,
+            json!({"symbols":[],"remotes":[],
+                   "requires":[{"expr":"Shared.PurchaseHelpers","line":4,"dynamic":false}],
+                   "diagnostics":[]}),
+        );
+        let edges = vec![Edge {
+            from: shop.path.clone(),
+            to: Some(util.path.clone()),
+            kind: "require".into(),
+            name: "script.Parent.Util".into(),
+            line: 2,
+            confidence: "resolved".into(),
+        }];
+        let idx = Index {
+            files: vec![shop, util, far],
+            ..empty()
+        };
+        let result = compose(&idx, &edges, &ask("PurchaseItem"), 900, &[], |_, _| {
+            Ok(json!({"results":[]}))
+        })
+        .unwrap();
+        let files = result["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1, "{result}");
+        assert_eq!(files[0]["line"], 50);
+        assert_eq!(
+            files[0]["symbols"],
+            json!([{"name":"PurchaseItem","kind":"function","line":50}])
+        );
+        // The require edge does not match the task and is not shown.
+        assert_eq!(result["graph"], json!([]));
+        assert!(!result.to_string().contains("helper"));
+    }
+
+    #[test]
+    fn path_brief_shows_dependencies_once_without_noise() {
+        let mut shop = file("src/server/Shop.lua");
+        facts(
+            &mut shop,
+            json!({"symbols":[{"name":"Shop","kind":"module","line":1,"end_line":40}],
+                   "remotes":[],"requires":[{"expr":"script.Parent.Util","line":2,"dynamic":false}],
+                   "diagnostics":[]}),
+        );
+        let edge = Edge {
+            from: shop.path.clone(),
+            to: Some("src/server/Util.lua".into()),
+            kind: "require".into(),
+            name: "script.Parent.Util".into(),
+            line: 2,
+            confidence: "resolved".into(),
+        };
+        let edges = vec![edge.clone(), edge];
+        let idx = Index {
+            files: vec![
+                shop,
+                file("src/server/Util.lua"),
+                file("src/server/Other.lua"),
+            ],
+            ..empty()
+        };
+        let args = Args {
+            path: Some("src\\server\\Shop.lua".into()),
+            ..Default::default()
+        };
+        let result = compose(&idx, &edges, &args, 900, &[], |c, q| {
+            assert_eq!(c, "search");
+            assert_eq!(q.query.as_deref(), Some("Shop"));
+            Ok(json!({"results":[
+                {"id":"r-1","kind":"rule","scope":"project","score":20,"path":"src/server/Shop.lua","text":"Validate prices on the server."},
+                {"id":"k-2","kind":"knowledge","scope":"project","score":30,"text":"Unrelated shop colors."}
+            ]}))
+        })
+        .unwrap();
+        assert_eq!(ids(&result["memories"]), ["r-1"]);
+        let files = result["files"].as_array().unwrap();
+        assert_eq!(files[0]["path"], "src/server/Shop.lua");
+        assert!(files[0].get("requires").is_none(), "graph already shows it");
+        assert_eq!(files[1]["path"], "src/server/Util.lua");
+        assert!(files[1].get("line").is_none());
+        assert_eq!(files.len(), 2);
+        let graph = result["graph"].as_array().unwrap();
+        assert_eq!(graph.len(), 1);
+        assert!(graph[0].get("confidence").is_none());
+    }
+
+    #[test]
+    fn remote_and_declaration_anchors_include_one_hop_and_runtime_evidence() {
+        let mut f = file("src/client/UI.lua");
+        facts(
+            &mut f,
+            json!({
+                "symbols":[{"name":"Shop","kind":"module","line":2,"end_line":12},
+                           {"name":"Offer","kind":"exported_type","line":3,"end_line":3}],
+                "remotes":[{"name":"Purchase","action":"InvokeServer","class":"RemoteFunction","line":8,"dynamic":false}],
+                "requires":[],"diagnostics":[]
+            }),
+        );
+        let edges = vec![Edge {
+            from: f.path.clone(),
+            to: Some("server/Backend.lua".into()),
+            kind: "remote".into(),
+            name: "Purchase".into(),
+            line: 8,
+            confidence: "inferred".into(),
+        }];
+        let idx = Index {
+            files: vec![f, file("server/Backend.lua"), file("Other.lua")],
+            ..empty()
+        };
+        let evidence = [
+            Observation {
+                reference: "run-41",
+                status: "passed",
+                summary: "Lobby loaded",
+            },
+            Observation {
+                reference: "run-42",
+                status: "failed",
+                summary: "Checkout timed out",
+            },
+        ];
+        let result = compose(&idx, &edges, &ask("Purchase"), 900, &evidence, |_, _| {
+            Ok(json!({"results":[]}))
+        })
+        .unwrap();
+        let files = result["files"].as_array().unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0]["line"], 8);
+        assert_eq!(files[0]["symbols"][1]["kind"], "exported_type");
+        assert_eq!(files[0]["remotes"][0]["direction"], "client->server");
+        assert_eq!(files[1]["path"], "server/Backend.lua");
+        assert_eq!(result["graph"][0]["confidence"], "inferred");
+        assert_eq!(result["tests"][0]["ref"], "run-42");
+        assert_eq!(result["tests"][1]["ref"], "run-41");
+        assert!(!result.to_string().contains("intentionally omitted"));
+        assert_eq!(direction("OnClientEvent"), Some("server->client"));
+        assert_eq!(direction("new"), None);
+        check_bytes(&result, 900);
+    }
+
+    #[test]
+    fn tight_budget_keeps_the_best_of_each_section_first() {
+        let long = "Acknowledge the receipt only after the profile write succeeded. ".repeat(8);
+        let mut f = file("src/server/Receipts.lua");
+        facts(
+            &mut f,
+            json!({"symbols":[{"name":"ProcessReceipt","kind":"function","line":12,"end_line":40}],
+                   "remotes":[],"requires":[],"diagnostics":[]}),
+        );
+        let idx = Index {
+            files: vec![f],
+            ..empty()
+        };
+        let result = compose(&idx, &[], &ask("ProcessReceipt"), 200, &[], |_, _| {
+            Ok(json!({"results":[
+                {"id":"f-1","kind":"fix","scope":"project","score":300,"text":long},
+                {"id":"f-2","kind":"fix","scope":"project","score":280,"text":long}
+            ]}))
+        })
+        .unwrap();
+        check_bytes(&result, 200);
+        assert_eq!(result["memories"][0]["id"], "f-1");
+        assert_eq!(result["files"][0]["path"], "src/server/Receipts.lua");
+        assert_eq!(result["partial"], true);
+    }
+}

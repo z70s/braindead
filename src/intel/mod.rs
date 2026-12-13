@@ -1,4 +1,7 @@
 //! Rebuildable project facts, isolated from the durable memory store.
+pub mod architecture;
+pub mod audit;
+pub mod brief;
 pub mod graph;
 pub mod index;
 pub mod luau;
@@ -11,51 +14,40 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use index::{Index, Source};
 use serde_json::{Value, json};
-use std::{fs, io::Read};
 
 pub fn scan(store: &Store, rebuild: bool) -> Result<Index> {
     index::build(&store.root, &store.auxiliary("index")?, rebuild)
 }
 
-fn excerpt(store: &Store, file: &Source, line: usize, limit: usize) -> Result<Value> {
+fn excerpt(store: &Store, path: &str, line: usize, limit: usize) -> Result<Value> {
     ensure!(
         line > 0 && (1..=100).contains(&limit),
         "Use line >= 1 and limit 1..100"
     );
-    // The path comes from this scan, never directly from a client or cache.
-    let path = store.root.join(&file.path);
     ensure!(
-        path.canonicalize()? == path && path.is_file(),
-        "Source moved or linked"
+        store.ready(),
+        "Run braindead init before requesting project source"
     );
-    let mut raw = String::new();
-    fs::File::open(path)?
-        .take(4 * 1024 * 1024 + 1)
-        .read_to_string(&mut raw)?;
-    let text = raw.replace("\r\n", "\n");
-    ensure!(
-        blake3::hash(text.as_bytes()).to_hex().as_str() == file.hash,
-        "Source changed. Retry the request."
-    );
+    let text = index::verified_source(&store.root, path)?;
     let mut lines = text.lines().skip(line - 1).peekable();
     ensure!(lines.peek().is_some(), "Line outside this file");
     let mut excerpt = String::new();
     let mut end = line - 1;
     for row in lines.by_ref().take(limit) {
+        if excerpt.len() + row.len() + 1 > 16384 && end >= line {
+            break;
+        }
         ensure!(
             row.len() <= 16384,
             "Source line exceeds the 16 KiB excerpt limit"
         );
-        if excerpt.len() + row.len() + 1 > 16384 && end >= line {
-            break;
-        }
         if end >= line {
             excerpt.push('\n');
         }
         excerpt.push_str(row);
         end += 1;
     }
-    Ok(json!({"path":file.path,"line":line,"end_line":end,"text":excerpt}))
+    Ok(json!({"path":path,"line":line,"end_line":end,"text":excerpt}))
 }
 
 fn terms(query: &str) -> Vec<String> {
@@ -138,7 +130,7 @@ pub fn node(store: &Store, file: &Source, memories: &[Entry], query: &str, cap: 
     let notes: Vec<_> = linked
         .by_ref()
         .take(cap)
-        .map(|e| json!({"id":e.id,"title":e.title,"source_status":e.status(&store.root)}))
+        .map(|e| json!({"id":e.id,"scope":e.scope,"title":e.title,"source_status":e.status(&store.root)}))
         .collect();
     let more =
         syms.len() > cap || remotes.len() > cap || imports.len() > cap || linked.next().is_some();
@@ -156,20 +148,72 @@ pub fn node(store: &Store, file: &Source, memories: &[Entry], query: &str, cap: 
 pub fn dispatch(store: &Store, command: &str, args: &Args) -> Result<Value> {
     let query = args.query.as_deref().unwrap_or_default();
     ensure!(query.len() <= 1024, "Query too long");
-    let path = args.path.as_deref();
+    if command == "source" {
+        return excerpt(
+            store,
+            args.path.as_deref().context("Specify --path")?,
+            args.line.unwrap_or(1),
+            args.limit.unwrap_or(12),
+        );
+    }
+    let normalized = args
+        .path
+        .as_ref()
+        .filter(|_| command == "brief")
+        .map(|p| p.replace('\\', "/"));
+    let path = normalized.as_deref().or(args.path.as_deref());
+    if command == "brief" && !store.ready() && path.is_none() {
+        let idx = Index {
+            files: Vec::new(),
+            stats: json!({}),
+            warnings: vec!["Global memory only. Run braindead init to include this game.".into()],
+        };
+        return brief::run(store, &idx, &[], args, args.budget.unwrap_or(900));
+    }
     let mut idx = scan(store, args.rebuild.unwrap_or(false))?;
     let offset = args.offset.unwrap_or_default();
     let limit = args.limit.unwrap_or(if command == "code" { 6 } else { 12 });
     ensure!((1..=100).contains(&limit), "Use limit 1..100");
-    let selected = path
-        .map(|p| {
-            idx.files
-                .iter()
-                .find(|f| f.path == p)
-                .context("Not an indexed Luau file in this game")
-        })
-        .transpose()?;
+    if let Some(p) = path {
+        ensure!(
+            idx.files.iter().any(|f| f.path == p),
+            "Not an indexed Luau file in this game"
+        );
+    }
+    if matches!(command, "graph" | "impact" | "audit" | "brief") {
+        let incomplete = idx
+            .files
+            .iter()
+            .filter(|f| !f.facts.diagnostics.is_empty())
+            .count();
+        if incomplete != 0 {
+            idx.warnings.push(format!(
+                "{incomplete} files have parse diagnostics. Some connections may be missing."
+            ));
+        }
+    }
     let output = match command {
+        "brief" => {
+            let edges = mapping::resolve(&store.root, &idx.files);
+            return brief::run(store, &idx, &edges, args, args.budget.unwrap_or(900));
+        }
+        "impact" => {
+            let depth = args.depth.unwrap_or(idx.files.len().clamp(1, 32768));
+            ensure!((1..=32768).contains(&depth), "Use depth 1..32768");
+            let p = path.context("Specify --path")?;
+            let edges = mapping::resolve(&store.root, &idx.files);
+            let impacts = graph::impact(&edges, p, depth);
+            json!({"path":p,"total":impacts.len(),"impact":impacts.iter().skip(offset).take(limit).collect::<Vec<_>>()})
+        }
+        "audit" => {
+            let edges = mapping::resolve(&store.root, &idx.files);
+            let mut view = audit::audit(&idx.files, &edges, args.query.as_deref(), limit, offset);
+            if let Some(notes) = view["warnings"].take().as_array() {
+                idx.warnings
+                    .extend(notes.iter().filter_map(|s| s.as_str().map(String::from)));
+            }
+            view
+        }
         "index" => {
             let problems = idx
                 .files
@@ -177,14 +221,6 @@ pub fn dispatch(store: &Store, command: &str, args: &Args) -> Result<Value> {
                 .filter(|f| !f.facts.diagnostics.is_empty())
                 .count();
             json!({"stats":idx.stats,"files_with_diagnostics":problems})
-        }
-        "source" => {
-            return excerpt(
-                store,
-                selected.context("Specify --path")?,
-                args.line.unwrap_or(1),
-                limit,
-            );
         }
         "graph" => {
             let edges = mapping::resolve(&store.root, &idx.files);

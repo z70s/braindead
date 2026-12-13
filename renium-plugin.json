@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "braindead",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Remember decisions, fixes and playtests across Roblox development sessions.",
   "executable": {
     "windows": ["braindead.exe", "plugin"],
@@ -11,6 +11,33 @@
   "guide": "AGENTS.md",
   "permissions": [],
   "commands": {
+    "brief": {
+      "description": "Get compact task context with Luau APIs, memories and test evidence.",
+      "arguments": [
+        {"name": "query", "type": "string", "description": "Current task or feature."},
+        {"name": "path", "type": "string", "description": "Focus on one indexed path."},
+        {"name": "scope", "type": "string", "description": "Restrict memories to project, private or global."},
+        {"name": "budget", "type": "integer", "description": "Estimated tokens from 128 to 16000. Default 900."},
+        {"name": "limit", "type": "integer", "description": "Maximum items per category."}
+      ]
+    },
+    "impact": {
+      "description": "Trace the direct and transitive effects of changing a file.",
+      "arguments": [
+        {"name": "path", "type": "string", "required": true, "description": "Indexed project-relative source."},
+        {"name": "depth", "type": "integer", "description": "Limit graph hops. Set 1 for direct effects."},
+        {"name": "limit", "type": "integer", "description": "Maximum results."},
+        {"name": "offset", "type": "integer", "description": "Skip this many results."}
+      ]
+    },
+    "audit": {
+      "description": "Review suspected orphaned modules and duplicate systems.",
+      "arguments": [
+        {"name": "query", "type": "string", "description": "Filter findings."},
+        {"name": "limit", "type": "integer", "description": "Maximum findings."},
+        {"name": "offset", "type": "integer", "description": "Skip this many findings."}
+      ]
+    },
     "index": {
       "description": "Refresh the local Luau project index and report reuse.",
       "arguments": [
@@ -20,6 +47,7 @@
     "code": {
       "description": "Find Luau modules, functions, types, remotes and linked notes.",
       "arguments": [
+        {"name": "scope", "type": "string", "description": "Restrict linked notes to global, project or private."},
         {"name": "query", "type": "string", "description": "Identifier or topic."},
         {"name": "path", "type": "string", "description": "Only this indexed file."},
         {"name": "limit", "type": "integer", "description": "Maximum files."},
@@ -50,6 +78,7 @@
       "description": "Start a session with relevant project and personal knowledge.",
       "arguments": [
         {"name": "query", "type": "string", "description": "Current task, feature or Roblox instance."},
+        {"name": "budget", "type": "integer", "description": "Request a compact project brief with this estimated token budget."},
         {"name": "limit", "type": "integer", "description": "Maximum entries."}
       ]
     },

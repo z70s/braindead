@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- Trace direct and transitive dependencies with impact, inspect uncertain
+  connections in the architecture dashboard and review audit findings.
+- Request relevant Luau APIs, remotes, tests, fixes and rules together
+  with brief. Bound the compact JSON response with a token estimate.
+- Read single-file excerpts without a full scan. Distinguish remote paths
+  and flag partial parses in dependency analysis.
+- Refresh the local dashboard, agent guides and English product guide.
+  Existing memory files stay in place. Derived caches can be rebuilt.
+
 ## 0.3.0
 
 - Index Luau files incrementally with the full_moon parser and a disposable,

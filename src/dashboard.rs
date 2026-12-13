@@ -328,8 +328,18 @@ impl<'a> Server<'a> {
             },
             ("GET", "/") => self.page(),
             ("GET", "/api/entries") => self.entries(),
+            ("GET", "/api/architecture") => {
+                if !matches!(self.scope, None | Some("project")) || !self.store.ready() {
+                    return Response::error(403, "Architecture requires an initialized project");
+                }
+                let params = rest.split_once('?').map_or("", |(_, q)| q);
+                match crate::intel::architecture::view(self.store, self.scope, params) {
+                    Ok(value) => Response::json(200, &value),
+                    Err(err) => Response::error(400, &err.to_string()),
+                }
+            }
             ("POST", "/api/update") => self.update(req),
-            (_, "" | "/" | "/api/entries" | "/api/update") => {
+            (_, "" | "/" | "/api/entries" | "/api/update" | "/api/architecture") => {
                 Response::error(405, "Method not allowed")
             }
             _ => Response::error(404, "Not found"),
@@ -341,7 +351,13 @@ impl<'a> Server<'a> {
         Response {
             status: 200,
             content_type: "text/html; charset=utf-8",
-            body: PAGE.replace("__NONCE__", n).into_bytes(),
+            body: PAGE
+                .replace("__NONCE__", n)
+                .replace(
+                    "__BRAINDEAD_LOGO__",
+                    include_str!("../assets/astra/logo.svg"),
+                )
+                .into_bytes(),
             csp: format!(
                 "default-src 'none'; script-src 'nonce-{n}'; style-src 'nonce-{n}'; \
                  connect-src 'self'; img-src 'self' data:; base-uri 'none'; \

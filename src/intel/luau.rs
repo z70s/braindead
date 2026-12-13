@@ -42,6 +42,12 @@ pub struct Remote {
     pub action: String,
     pub line: usize,
     pub dynamic: bool,
+    /// Static instance path of the remote when the code alone fixes it: a
+    /// service or `script`, then `.Name`, `.Parent` or `["Name"]` steps, as in
+    /// `ReplicatedStorage.Remotes.Buy` or `script.Parent.Buy`. `None` when the
+    /// parent is unknown, computed at run time or assigned more than once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 fn line(node: &impl Node) -> usize {
@@ -75,13 +81,109 @@ fn peel(mut expr: &Expression) -> &Expression {
     expr
 }
 
+fn identifier(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Step {
+    Parent,
+    Child(String),
+}
+
+/// Statically known instance location. `root` is a service name, `script`,
+/// or empty for `game` itself. Only instance names from the code are kept.
+#[derive(Clone, Debug, PartialEq)]
+struct Place {
+    root: String,
+    steps: Vec<Step>,
+}
+
+impl Place {
+    fn root(root: &str) -> Self {
+        Self {
+            root: root.into(),
+            steps: Vec::new(),
+        }
+    }
+
+    /// `property` is true for `.X` / `["X"]` (where `Parent` is the property)
+    /// and false for `WaitForChild` / `FindFirstChild` (always a child).
+    fn index(mut self, leaf: &str, property: bool) -> Option<Self> {
+        if property && leaf == "Parent" {
+            match self.steps.last() {
+                Some(Step::Child(_)) => {
+                    self.steps.pop();
+                }
+                _ if self.root == "script" => self.steps.push(Step::Parent),
+                // Above a service or game: not a static location.
+                _ => return None,
+            }
+        } else if self.root.is_empty() {
+            if leaf == "script" {
+                return None;
+            }
+            self.root = leaf.into();
+        } else {
+            self.steps.push(Step::Child(leaf.into()));
+        }
+        (self.steps.len() <= 64).then_some(self)
+    }
+
+    fn render(&self) -> Option<String> {
+        if !identifier(&self.root) {
+            return None;
+        }
+        let mut out = self.root.clone();
+        for step in &self.steps {
+            match step {
+                Step::Parent => out.push_str(".Parent"),
+                Step::Child(n) if identifier(n) && n != "Parent" => {
+                    out.push('.');
+                    out.push_str(n);
+                }
+                Step::Child(n) => {
+                    out.push_str("[\"");
+                    out.push_str(n);
+                    out.push_str("\"]");
+                }
+            }
+        }
+        (out.len() <= 512).then_some(out)
+    }
+}
+
+/// What the code says about one `Instance.new` remote across the file.
+#[derive(Default)]
+struct Creation {
+    names: usize,
+    parents: usize,
+    parent: Option<Place>,
+    unknown_parent: bool,
+    // Remote facts observed through an alias of this instance.
+    derived: Vec<usize>,
+}
+
 #[derive(Clone, Debug)]
 enum Value {
-    Path { expr: String, leaf: String },
+    Path {
+        expr: String,
+        leaf: String,
+        at: Option<Place>,
+    },
     Text(String),
+    // A plain decimal literal such as an asset id.
+    Number(String),
     Loader,
     // Index of an Instance.new fact, shared across variable aliases.
-    Created { index: usize, depth: usize },
+    Created {
+        index: usize,
+        depth: usize,
+    },
     Unknown(String),
 }
 
@@ -90,8 +192,8 @@ impl Value {
         Self::Unknown("?".into())
     }
 
-    fn child(self, leaf: String) -> Self {
-        let Self::Path { expr, .. } = self else {
+    fn child(self, leaf: String, property: bool) -> Self {
+        let Self::Path { expr, at, .. } = self else {
             return Self::Unknown(leaf);
         };
         if expr.len() + leaf.len() > 512 {
@@ -102,9 +204,11 @@ impl Value {
         } else {
             format!("[\"{leaf}\"]")
         };
+        let at = at.and_then(|p| p.index(&leaf, property));
         Self::Path {
             expr: expr + &key,
             leaf,
+            at,
         }
     }
 
@@ -112,6 +216,8 @@ impl Value {
         let (expr, dynamic) = match self {
             Self::Text(text) => (format!("\"{text}\""), false),
             Self::Path { expr, .. } => (expr, false),
+            // `require(assetId)` statically names a package outside the project.
+            Self::Number(id) => (id, false),
             Self::Unknown(label) => (label, true),
             _ => ("?".into(), true),
         };
@@ -133,6 +239,7 @@ struct Analyzer {
     // Keyed by AST node identity so nested expressions cannot consume them.
     parameters: HashMap<*const Block, Bindings>,
     creations: HashMap<usize, usize>,
+    created: HashMap<usize, Creation>,
     declarations: HashMap<String, usize>,
     type_depth: usize,
 }
@@ -164,6 +271,12 @@ impl Analyzer {
             "game" | "script" | "workspace" | "Instance" => Value::Path {
                 expr: id.into(),
                 leaf: id.into(),
+                at: match id {
+                    "game" => Some(Place::root("")),
+                    "script" => Some(Place::root("script")),
+                    "workspace" => Some(Place::root("Workspace")),
+                    _ => None,
+                },
             },
             _ => Value::Unknown(id.into()),
         }
@@ -208,7 +321,15 @@ impl Analyzer {
             Expression::Var(Var::Name(t)) => self.resolve(&name(t)),
             Expression::Var(Var::Expression(v)) => self.chain(v.prefix(), v.suffixes(), false),
             Expression::FunctionCall(f) => self.chain(f.prefix(), f.suffixes(), false),
-            Expression::Number(n) => Value::Unknown(name(n)),
+            Expression::Number(n) => {
+                let text = name(n);
+                if !text.is_empty() && text.len() <= 20 && text.chars().all(|c| c.is_ascii_digit())
+                {
+                    Value::Number(text)
+                } else {
+                    Value::Unknown(text)
+                }
+            }
             _ => Value::unknown(),
         }
     }
@@ -245,14 +366,22 @@ impl Analyzer {
             }
             _ => return,
         };
-        let (name, dynamic, class) = match value {
-            Value::Path { leaf, .. } => (leaf.clone(), false, class.to_owned()),
+        let (name, dynamic, class, path) = match value {
+            Value::Path { leaf, at, .. } => (
+                leaf.clone(),
+                false,
+                class.to_owned(),
+                at.as_ref().and_then(Place::render),
+            ),
             Value::Created { index, .. } => {
                 let c = &self.facts.remotes[*index];
-                (c.name.clone(), c.dynamic, c.class.clone())
+                let fact = (c.name.clone(), c.dynamic, c.class.clone(), None);
+                let next = self.facts.remotes.len();
+                self.created.entry(*index).or_default().derived.push(next);
+                fact
             }
-            Value::Unknown(s) => (s.clone(), true, class.to_owned()),
-            _ => ("?".into(), true, class.to_owned()),
+            Value::Unknown(s) => (s.clone(), true, class.to_owned(), None),
+            _ => ("?".into(), true, class.to_owned(), None),
         };
         self.facts.remotes.push(Remote {
             name,
@@ -260,7 +389,17 @@ impl Analyzer {
             class,
             action: action.into(),
             line: at,
+            path,
         });
+    }
+
+    fn set_parent(&mut self, index: usize, parent: Value, same_scope: bool) {
+        let c = self.created.entry(index).or_default();
+        c.parents += 1;
+        match parent {
+            Value::Path { at: Some(p), .. } if same_scope && c.parents == 1 => c.parent = Some(p),
+            _ => c.unknown_parent = true,
+        }
     }
 
     // Observe call sites once during the AST walk. Re-evaluating the same
@@ -298,7 +437,7 @@ impl Analyzer {
                     {
                         self.remote(&current, &key, line(index));
                     }
-                    current.child(key)
+                    current.child(key, true)
                 }
                 Suffix::Call(Call::MethodCall(m)) => {
                     let method = name(m.name());
@@ -310,6 +449,7 @@ impl Analyzer {
                             match self.arg(m.args()) {
                                 Value::Text(service) => Value::Path {
                                     expr: format!("game:GetService(\"{service}\")"),
+                                    at: Some(Place::root(&service)),
                                     leaf: service,
                                 },
                                 _ => Value::unknown(),
@@ -320,7 +460,7 @@ impl Analyzer {
                             Value::unknown()
                         }
                         "WaitForChild" | "FindFirstChild" => match self.arg(m.args()) {
-                            Value::Text(child) => current.child(child),
+                            Value::Text(child) => current.child(child, false),
                             _ => Value::unknown(),
                         },
                         _ => Value::unknown(),
@@ -354,7 +494,16 @@ impl Analyzer {
                                 action: "new".into(),
                                 line: line(prefix),
                                 dynamic: true,
+                                path: None,
                             });
+                            self.created.insert(index, Creation::default());
+                            // Instance.new(class, parent)
+                            if let FunctionArgs::Parentheses { arguments, .. } = args.as_ref()
+                                && let Some(parent) = arguments.iter().nth(1)
+                            {
+                                let parent = self.eval(parent);
+                                self.set_parent(index, parent, true);
+                            }
                             Value::Created {
                                 index,
                                 depth: self.scopes.len(),
@@ -467,7 +616,7 @@ impl Visitor for Analyzer {
                         if matches!(action, "OnServerInvoke" | "OnClientInvoke") {
                             let mut parts = parent.split('.');
                             let root = self.resolve(parts.next().unwrap_or_default());
-                            let receiver = parts.fold(root, |v, part| v.child(part.into()));
+                            let receiver = parts.fold(root, |v, part| v.child(part.into(), true));
                             self.remote(&receiver, action, line(stmt));
                         }
                     } else {
@@ -544,19 +693,29 @@ impl Visitor for Analyzer {
                             let Some(Suffix::Index(index)) = suffixes.next() else {
                                 continue;
                             };
-                            if suffixes.next().is_some()
-                                || self.key(index).as_deref() != Some("Name")
-                            {
+                            if suffixes.next().is_some() {
                                 continue;
                             }
-                            let creation = &mut self.facts.remotes[i];
-                            if let Value::Text(new_name) = value
-                                && depth == self.scopes.len()
-                            {
-                                creation.name = new_name;
-                                creation.dynamic = false;
-                            } else {
-                                creation.dynamic = true;
+                            let same_scope = depth == self.scopes.len();
+                            match self.key(index).as_deref() {
+                                Some("Name") => {
+                                    let c = self.created.entry(i).or_default();
+                                    c.names += 1;
+                                    let first = c.names == 1;
+                                    let creation = &mut self.facts.remotes[i];
+                                    if first
+                                        && same_scope
+                                        && let Value::Text(new_name) = value
+                                    {
+                                        creation.name = new_name;
+                                        creation.dynamic = false;
+                                    } else {
+                                        // Renamed again, conditionally or to a computed name.
+                                        creation.dynamic = true;
+                                    }
+                                }
+                                Some("Parent") => self.set_parent(i, value, same_scope),
+                                _ => {}
                             }
                         }
                         _ => {}
@@ -592,6 +751,23 @@ pub fn parse(path: &str, source: &str) -> Facts {
         ));
     }
     analyzer.visit_ast(parsed.ast());
+    // All aliases of an Instance.new remote name the same instance: give its
+    // facts the final name, and a path only for one static parent and name.
+    for (index, c) in std::mem::take(&mut analyzer.created) {
+        let base = &analyzer.facts.remotes[index];
+        let (name, dynamic) = (base.name.clone(), base.dynamic);
+        let path = c
+            .parent
+            .filter(|_| !dynamic && c.parents == 1 && !c.unknown_parent)
+            .and_then(|p| p.index(&name, false))
+            .and_then(|p| p.render());
+        for i in std::iter::once(index).chain(c.derived) {
+            let r = &mut analyzer.facts.remotes[i];
+            r.name.clone_from(&name);
+            r.dynamic = dynamic;
+            r.path.clone_from(&path);
+        }
+    }
     let mut parts = path.rsplit(['/', '\\']);
     let file = parts.next().unwrap_or(path);
     let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
@@ -706,7 +882,7 @@ return require(shared.Tools)"#,
                 ("Types", 7, true),
                 ("\"../Gui\"", 13, false),
                 ("?", 14, true),
-                ("1234", 15, true),
+                ("1234", 15, false),
                 (
                     "game:GetService(\"ReplicatedStorage\").Shared.Tools",
                     16,
@@ -811,5 +987,141 @@ return require(script.Parent:FindFirstChild("Nested", true))"#,
         assert!(!f.diagnostics.is_empty());
         assert_eq!(f.requires[0].expr, "script.Parent.Ready");
         assert!(!serde_json::to_string(&f).unwrap().contains("do not retain"));
+    }
+
+    fn paths(f: &Facts) -> Vec<(&str, &str, Option<&str>, bool)> {
+        f.remotes
+            .iter()
+            .map(|r| {
+                (
+                    r.name.as_str(),
+                    r.action.as_str(),
+                    r.path.as_deref(),
+                    r.dynamic,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn remote_paths_keep_the_parent_for_equal_leaf_names() {
+        let f = clean(
+            r#"local RS = game:GetService("ReplicatedStorage")
+RS.Shop.Update:FireServer("secret payload")
+RS:WaitForChild("Inventory").Update.OnClientEvent:Connect(function() end)
+game.ReplicatedStorage["Odd Name"]:FireServer()
+workspace.Net.Ping:FireServer()
+script.Parent.Parent:WaitForChild("Parent").Local:FireServer()
+RS.Shop.Parent.Inventory.Update:FireServer()
+local function relay(folder) folder.Update:FireServer() end
+game.Parent.X:FireServer()"#,
+        );
+        assert_eq!(
+            paths(&f),
+            [
+                (
+                    "Update",
+                    "FireServer",
+                    Some("ReplicatedStorage.Shop.Update"),
+                    false
+                ),
+                (
+                    "Update",
+                    "OnClientEvent",
+                    Some("ReplicatedStorage.Inventory.Update"),
+                    false
+                ),
+                (
+                    "Odd Name",
+                    "FireServer",
+                    Some("ReplicatedStorage[\"Odd Name\"]"),
+                    false
+                ),
+                ("Ping", "FireServer", Some("Workspace.Net.Ping"), false),
+                (
+                    "Local",
+                    "FireServer",
+                    Some("script.Parent.Parent[\"Parent\"].Local"),
+                    false
+                ),
+                (
+                    "Update",
+                    "FireServer",
+                    Some("ReplicatedStorage.Inventory.Update"),
+                    false
+                ),
+                ("Update", "FireServer", None, true),
+                ("X", "FireServer", None, false),
+            ]
+        );
+        // Paths hold instance names only, never arguments or function names.
+        let json = serde_json::to_string(&f.remotes).unwrap();
+        assert!(!json.contains("secret payload") && !json.contains("relay"));
+        // Facts without a known path keep the 0.3 JSON shape.
+        assert!(
+            !serde_json::to_string(&f.remotes[6])
+                .unwrap()
+                .contains("path")
+        );
+        let old: Remote = serde_json::from_str(
+            r#"{"name":"Buy","class":"RemoteEvent","action":"FireServer","line":1,"dynamic":false}"#,
+        )
+        .unwrap();
+        assert!(old.path.is_none());
+    }
+
+    #[test]
+    fn created_remotes_get_a_path_only_from_one_static_parent_and_name() {
+        let f = clean(
+            r#"local RS = game:GetService("ReplicatedStorage")
+local tick = Instance.new("UnreliableRemoteEvent")
+tick:FireAllClients()
+tick.Name = "Tick"
+tick.Parent = RS.Net
+local quote = Instance.new("RemoteFunction", RS.Api)
+quote.Name = "Quote"
+local twice = Instance.new("RemoteEvent")
+twice.Name = "A"
+twice.Name = "B"
+twice.Parent = RS
+twice:FireServer()
+local moved = Instance.new("RemoteEvent", RS)
+moved.Name = "Moved"
+moved.Parent = RS.Other
+local loose = Instance.new("RemoteEvent")
+loose.Name = "Loose"
+if ready then loose.Parent = RS end"#,
+        );
+        assert_eq!(
+            paths(&f),
+            [
+                ("Tick", "new", Some("ReplicatedStorage.Net.Tick"), false),
+                (
+                    "Tick",
+                    "FireAllClients",
+                    Some("ReplicatedStorage.Net.Tick"),
+                    false
+                ),
+                ("Quote", "new", Some("ReplicatedStorage.Api.Quote"), false),
+                ("A", "new", None, true),
+                ("A", "FireServer", None, true),
+                ("Moved", "new", None, false),
+                ("Loose", "new", None, false),
+            ]
+        );
+        assert_eq!(f.remotes[1].class, "UnreliableRemoteEvent");
+    }
+
+    #[test]
+    fn numeric_requires_are_static_external_packages() {
+        let f = clean(
+            "local a = require(1234)\nlocal id = 99\nlocal b = require(id)\nlocal c = require(0x10)",
+        );
+        let got: Vec<_> = f
+            .requires
+            .iter()
+            .map(|r| (r.expr.as_str(), r.dynamic))
+            .collect();
+        assert_eq!(got, [("1234", false), ("99", false), ("0x10", true)]);
     }
 }

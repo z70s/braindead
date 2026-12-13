@@ -32,6 +32,8 @@ struct Args {
     limit: Option<usize>,
     offset: Option<usize>,
     line: Option<usize>,
+    depth: Option<usize>,
+    budget: Option<usize>,
     rebuild: Option<bool>,
     vote: Option<String>,
     other: Option<String>,
@@ -93,7 +95,10 @@ fn dispatch(root: &Path, command: &str, args: Value) -> Result<Value> {
         ),
         "review" => review::analyze(&store, input.scope.as_deref()),
         "consolidate" => review::consolidate(&store),
-        "index" | "code" | "graph" | "source" => intel::dispatch(&store, command, &input),
+        "index" | "code" | "graph" | "source" | "brief" | "audit" | "impact" => {
+            intel::dispatch(&store, command, &input)
+        }
+        "context" if input.budget.is_some() => intel::dispatch(&store, "brief", &input),
         "learn" => playtest::learn(
             &store,
             input.report.context("Provide a Renium test report")?,
@@ -245,6 +250,7 @@ fn install_guides(root: &Path) -> Result<()> {
     const PREVIOUS: &[&str] = &[
         include_str!("../tests/fixtures/agent-v010.md"),
         include_str!("../tests/fixtures/agent-v020.md"),
+        include_str!("../tests/fixtures/agent-v030.md"),
     ];
     let mut pending = Vec::new();
     for name in ["AGENTS.md", "CLAUDE.md"] {
@@ -349,7 +355,9 @@ fn execute() -> Result<ExitCode> {
         let key = arg.as_str();
         match key {
             "root" | "json" | "yes" | "agents" => continue,
-            "limit" | "offset" | "line" => input[key] = json!(sub.get_one::<usize>(key)),
+            "limit" | "offset" | "line" | "depth" | "budget" => {
+                input[key] = json!(sub.get_one::<usize>(key))
+            }
             "rebuild" => input[key] = json!(sub.get_flag(key)),
             _ => input[key] = json!(sub.get_one::<String>(key)),
         }
@@ -359,7 +367,7 @@ fn execute() -> Result<ExitCode> {
         install_guides(&Store::open(&root, false)?.root)?;
         output["guides"] = json!(["AGENTS.md", "CLAUDE.md"]);
     }
-    if args.get_flag("json") {
+    if args.get_flag("json") || output.get("estimated_tokens").is_some() {
         println!("{output}");
     } else if let Some(results) = output["results"].as_array() {
         println!(

@@ -21,9 +21,17 @@
 //! - An ambiguous require produces one edge per candidate (up to
 //!   `MAX_CANDIDATES`, beyond that a single edge with `to: None`), so impact
 //!   analysis can still follow every possibility while carrying the doubt.
+//! - Remotes pair by channel name. When both sides carry a static
+//!   `Remote::path` in the same space (service or file tree), different paths
+//!   are different instances and never pair; equal paths pair as `inferred`.
+//!   A pairing by name alone is `inferred` only while at most one known path
+//!   uses that name, otherwise `ambiguous`. A sender with more than
+//!   `MAX_CANDIDATES` receiver files gets one ambiguous edge without a target.
+//! - A numeric require (`require(1234)`) loads a package from outside the
+//!   project and is `unresolved`.
 //! - Output is sorted and free of duplicates, so equal input gives equal output.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -668,6 +676,11 @@ fn is_bare_path(expr: &str) -> bool {
 
 fn resolve_require(index: &Index, from: usize, req: &Require) -> Vec<Target> {
     if req.dynamic {
+        // Facts from 0.3 marked `require(1234)` as dynamic.
+        let expr = req.expr.trim();
+        if !expr.is_empty() && expr.chars().all(|c| c.is_ascii_digit()) {
+            return vec![(None, UNRESOLVED)];
+        }
         return vec![(None, DYNAMIC)];
     }
     match parse(&req.expr) {
@@ -1048,15 +1061,158 @@ fn tail_name(name: &str) -> &str {
     name.rsplit(['.', '/', ':']).next().unwrap_or(name)
 }
 
+/// Instance location of a remote from its static `Remote::path`. Locations
+/// in one space can be compared; across spaces nothing is known, because the
+/// mapping of the file tree onto services is not part of the facts.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+enum Loc {
+    /// Relative to the script, mapped onto the file tree.
+    Tree(Vec<String>),
+    /// Below a service, first segment is the service.
+    Game(Vec<String>),
+}
+
+fn locate(index: &Index, file: usize, path: Option<&str>) -> Option<Loc> {
+    let (base, steps) = parse(path?.trim())?;
+    let (mut segs, tree) = match base {
+        Base::Script => (index.nodes[file].segs.clone(), true),
+        Base::Ident(service) | Base::Service(service) => (vec![service], false),
+        _ => return None,
+    };
+    for step in steps {
+        match step {
+            Step::Parent => {
+                segs.pop()?;
+                if segs.is_empty() && !tree {
+                    return None;
+                }
+            }
+            Step::Child(name) => segs.push(name),
+            Step::Descendant(_) | Step::Ancestor(_) => return None,
+        }
+    }
+    Some(if tree {
+        Loc::Tree(segs)
+    } else {
+        Loc::Game(segs)
+    })
+}
+
+/// Class family bit. The class of a remote used through a path is derived
+/// from the action, which cannot tell an UnreliableRemoteEvent from a
+/// RemoteEvent, so both share one family. Bit 0 is an unknown class.
+fn family(class: &str) -> u8 {
+    1 << match class.trim().to_ascii_lowercase().as_str() {
+        "" => 0,
+        "remoteevent" | "unreliableremoteevent" => 1,
+        "remotefunction" => 2,
+        "bindableevent" => 3,
+        "bindablefunction" => 4,
+        _ => 5,
+    }
+}
+
+/// True when some class in `mask` can be the same instance as `own`.
+fn fits(own: u8, mask: u8) -> bool {
+    mask != 0 && (own == 1 || mask & 1 != 0 || mask & own != 0)
+}
+
+/// File -> class families seen there.
+type Files = BTreeMap<usize, u8>;
+
+/// Occurrences of one direction of a channel name.
+#[derive(Default)]
+struct Pool {
+    all: Files,
+    unknown: Files,
+    tree: Files,
+    game: Files,
+    by_loc: HashMap<Loc, Files>,
+}
+
+#[derive(Default)]
+struct Group {
+    /// Receivers at 0, senders at 1.
+    pools: [Pool; 2],
+    /// Distinct known locations in both directions.
+    locs: HashSet<Loc>,
+}
+
+impl Group {
+    fn add(&mut self, occ: &Occ) {
+        let pool = &mut self.pools[usize::from(occ.sends)];
+        let bit = family(&occ.remote.class);
+        let put = |files: &mut Files| *files.entry(occ.file).or_default() |= bit;
+        put(&mut pool.all);
+        match &occ.loc {
+            None => put(&mut pool.unknown),
+            Some(loc) => {
+                put(match loc {
+                    Loc::Tree(_) => &mut pool.tree,
+                    Loc::Game(_) => &mut pool.game,
+                });
+                put(pool.by_loc.entry(loc.clone()).or_default());
+                self.locs.insert(loc.clone());
+            }
+        }
+    }
+
+    /// Files on the other side that can hold the same instance as an
+    /// occurrence at `loc`: (families at the same known path, families where
+    /// the path is unknown or not comparable). Two different known paths in
+    /// one space are different instances and never paired. `None` means more
+    /// than `MAX_CANDIDATES` files besides the asking one.
+    fn partners(&self, sends: bool, loc: Option<&Loc>) -> Option<BTreeMap<usize, (u8, u8)>> {
+        let pool = &self.pools[usize::from(!sends)];
+        let mut sources: Vec<(&Files, bool)> = Vec::with_capacity(3);
+        match loc {
+            None => sources.push((&pool.all, false)),
+            Some(loc) => {
+                sources.push((&pool.unknown, false));
+                sources.push((
+                    match loc {
+                        Loc::Tree(_) => &pool.game,
+                        Loc::Game(_) => &pool.tree,
+                    },
+                    false,
+                ));
+                if let Some(same) = pool.by_loc.get(loc) {
+                    sources.push((same, true));
+                }
+            }
+        }
+        let mut out: BTreeMap<usize, (u8, u8)> = BTreeMap::new();
+        for (files, same) in sources {
+            if files.len() > MAX_CANDIDATES + 1 {
+                return None;
+            }
+            for (&file, &mask) in files {
+                let entry = out.entry(file).or_default();
+                if same {
+                    entry.0 |= mask;
+                } else {
+                    entry.1 |= mask;
+                }
+            }
+        }
+        (out.len() <= MAX_CANDIDATES + 1).then_some(out)
+    }
+}
+
 struct Occ<'a> {
     file: usize,
     remote: &'a Remote,
     channel: Channel,
     sends: bool,
+    loc: Option<Loc>,
+    group: usize,
+    tail: usize,
 }
 
 fn resolve_remotes(files: &[Source], index: &Index, edges: &mut Vec<Edge>) {
     let mut occs: Vec<Occ> = Vec::new();
+    let mut names: HashMap<(Channel, &str), usize> = HashMap::new();
+    let mut tails: HashMap<(Channel, &str), usize> = HashMap::new();
     for (i, file) in files.iter().enumerate() {
         for remote in &file.facts.remotes {
             let name = remote.name.trim();
@@ -1065,51 +1221,42 @@ fn resolve_remotes(files: &[Source], index: &Index, edges: &mut Vec<Edge>) {
                 continue;
             }
             if let Some((channel, sends)) = role(&remote.action) {
+                let next = names.len();
+                let group = *names.entry((channel, name)).or_insert(next);
+                let next = tails.len();
+                let tail = *tails.entry((channel, tail_name(name))).or_insert(next);
                 occs.push(Occ {
                     file: i,
                     remote,
                     channel,
                     sends,
+                    loc: locate(index, i, remote.path.as_deref()),
+                    group,
+                    tail,
                 });
             }
         }
     }
-
-    let mut by_name: HashMap<(Channel, bool, &str), Vec<usize>> = HashMap::new();
-    let mut by_tail: HashMap<(Channel, bool, &str), Vec<usize>> = HashMap::new();
-    for (o, occ) in occs.iter().enumerate() {
-        let name = occ.remote.name.trim();
-        by_name
-            .entry((occ.channel, occ.sends, name))
-            .or_default()
-            .push(o);
-        by_tail
-            .entry((occ.channel, occ.sends, tail_name(name)))
-            .or_default()
-            .push(o);
+    let mut by_name: Vec<Group> = (0..names.len()).map(|_| Group::default()).collect();
+    let mut by_tail: Vec<Group> = (0..tails.len()).map(|_| Group::default()).collect();
+    for occ in &occs {
+        by_name[occ.group].add(occ);
+        by_tail[occ.tail].add(occ);
     }
 
-    let side_ok = |occ: &Occ| {
-        sides_compatible(
-            index.nodes[occ.file].side,
-            expected_side(occ.channel, occ.sends),
-        )
+    let side_ok = |file: usize, channel: Channel, sends: bool| {
+        sides_compatible(index.nodes[file].side, expected_side(channel, sends))
     };
 
     for occ in &occs {
-        let name = occ.remote.name.trim();
-        let mut partners: Vec<usize> = by_name
-            .get(&(occ.channel, !occ.sends, name))
-            .cloned()
-            .unwrap_or_default();
-        let fallback = partners.is_empty();
+        let mut group = &by_name[occ.group];
+        let mut found = group.partners(occ.sends, occ.loc.as_ref());
+        let fallback = found.as_ref().is_some_and(BTreeMap::is_empty);
         if fallback {
-            partners = by_tail
-                .get(&(occ.channel, !occ.sends, tail_name(name)))
-                .cloned()
-                .unwrap_or_default();
+            group = &by_tail[occ.tail];
+            found = group.partners(occ.sends, occ.loc.as_ref());
         }
-        if partners.is_empty() {
+        if found.as_ref().is_some_and(BTreeMap::is_empty) {
             edges.push(remote_edge(files, occ.file, None, occ.remote, UNRESOLVED));
             continue;
         }
@@ -1117,36 +1264,36 @@ fn resolve_remotes(files: &[Source], index: &Index, edges: &mut Vec<Edge>) {
             // Receivers get their edges from the senders.
             continue;
         }
-        let receiver_files: BTreeSet<usize> = partners.iter().map(|&p| occs[p].file).collect();
-        let many_handlers = occ.channel.is_invoke() && receiver_files.len() > 1;
-        let mut best: BTreeMap<usize, &'static str> = BTreeMap::new();
-        for &p in &partners {
-            let other = &occs[p];
-            if other.file == occ.file {
+        let Some(found) = found else {
+            edges.push(remote_edge(files, occ.file, None, occ.remote, AMBIGUOUS));
+            continue;
+        };
+        // Several known instances share this name: a pairing that rests on
+        // the name alone could be any of them.
+        let collision = group.locs.len() > 1;
+        let many_handlers = occ.channel.is_invoke() && found.len() > 1;
+        let own = family(&occ.remote.class);
+        let mut targets: Vec<(usize, &'static str)> = Vec::new();
+        for (&file, &(same, loose)) in &found {
+            if file == occ.file {
                 continue;
             }
-            let class_clash = !occ.remote.class.trim().is_empty()
-                && !other.remote.class.trim().is_empty()
-                && !occ
-                    .remote
-                    .class
-                    .trim()
-                    .eq_ignore_ascii_case(other.remote.class.trim());
             let bind_cross = matches!(occ.channel, Channel::BindEvent | Channel::BindInvoke)
-                && !sides_compatible(index.nodes[occ.file].side, index.nodes[other.file].side);
+                && !sides_compatible(index.nodes[occ.file].side, index.nodes[file].side);
+            let paired = fits(own, same) || (!collision && fits(own, loose));
             let doubtful = fallback
                 || many_handlers
-                || class_clash
                 || bind_cross
-                || !side_ok(occ)
-                || !side_ok(other);
-            let confidence = if doubtful { AMBIGUOUS } else { INFERRED };
-            let entry = best.entry(other.file).or_insert(confidence);
-            if confidence_rank(confidence) < confidence_rank(entry) {
-                *entry = confidence;
-            }
+                || !paired
+                || !side_ok(occ.file, occ.channel, true)
+                || !side_ok(file, occ.channel, false);
+            targets.push((file, if doubtful { AMBIGUOUS } else { INFERRED }));
         }
-        for (target, confidence) in best {
+        if targets.len() > MAX_CANDIDATES {
+            edges.push(remote_edge(files, occ.file, None, occ.remote, AMBIGUOUS));
+            continue;
+        }
+        for (target, confidence) in targets {
             edges.push(remote_edge(
                 files,
                 occ.file,
@@ -1217,6 +1364,7 @@ mod tests {
                 action: action.to_string(),
                 line: 10 + i,
                 dynamic: *dynamic,
+                path: None,
             })
             .collect();
         s
@@ -1622,5 +1770,304 @@ mod tests {
         assert_eq!(edges.len(), 10000);
         assert_eq!(hits.len(), 4999);
         assert!(started.elapsed().as_secs() < 20);
+    }
+
+    /// (name, class, action, path)
+    fn at(path: &str, side: &str, remotes: &[(&str, &str, &str, Option<&str>)]) -> Source {
+        let mut s = src(path, side, &[]);
+        s.facts.remotes = remotes
+            .iter()
+            .enumerate()
+            .map(|(i, (name, class, action, p))| Remote {
+                name: name.to_string(),
+                class: class.to_string(),
+                action: action.to_string(),
+                line: 10 + i,
+                dynamic: false,
+                path: p.map(str::to_string),
+            })
+            .collect();
+        s
+    }
+
+    const SHOP: Option<&str> = Some("ReplicatedStorage.Shop.Update");
+    const BAG: Option<&str> = Some("ReplicatedStorage.Inventory.Update");
+
+    #[test]
+    fn equal_leaf_names_with_different_known_parents_stay_apart() {
+        let files = vec![
+            at(
+                "src/client/Shop.client.luau",
+                "client",
+                &[("Update", "RemoteEvent", "FireServer", SHOP)],
+            ),
+            at(
+                "src/client/Bag.client.luau",
+                "client",
+                &[("Update", "RemoteEvent", "FireServer", BAG)],
+            ),
+            at(
+                "src/client/Any.client.luau",
+                "client",
+                &[("Update", "RemoteEvent", "FireServer", None)],
+            ),
+            at(
+                "src/server/Shop.server.luau",
+                "server",
+                &[("Update", "RemoteEvent", "OnServerEvent", SHOP)],
+            ),
+            at(
+                "src/server/Bag.server.luau",
+                "server",
+                &[("Update", "RemoteEvent", "OnServerEvent", BAG)],
+            ),
+            at(
+                "src/server/Log.server.luau",
+                "server",
+                &[("Update", "RemoteEvent", "OnServerEvent", None)],
+            ),
+        ];
+        let edges = resolve(&files);
+        // Same known path: inferred. Unknown path beside a collision: ambiguous.
+        assert_eq!(
+            targets(&edges, "src/client/Shop.client.luau", "Update"),
+            vec![
+                (Some("src/server/Log.server.luau"), AMBIGUOUS),
+                (Some("src/server/Shop.server.luau"), INFERRED)
+            ]
+        );
+        assert_eq!(
+            targets(&edges, "src/client/Bag.client.luau", "Update"),
+            vec![
+                (Some("src/server/Bag.server.luau"), INFERRED),
+                (Some("src/server/Log.server.luau"), AMBIGUOUS)
+            ]
+        );
+        assert_eq!(
+            targets(&edges, "src/client/Any.client.luau", "Update"),
+            vec![
+                (Some("src/server/Bag.server.luau"), AMBIGUOUS),
+                (Some("src/server/Log.server.luau"), AMBIGUOUS),
+                (Some("src/server/Shop.server.luau"), AMBIGUOUS)
+            ]
+        );
+        assert!(edges.iter().all(|e| e.name == "Update"));
+    }
+
+    #[test]
+    fn unknown_parents_pair_by_name_without_collision_and_unmatched_paths_are_unresolved() {
+        let files = vec![
+            at(
+                "c.client.luau",
+                "client",
+                &[
+                    (
+                        "Buy",
+                        "RemoteEvent",
+                        "FireServer",
+                        Some("ReplicatedStorage.Buy"),
+                    ),
+                    (
+                        "Sell",
+                        "RemoteEvent",
+                        "FireServer",
+                        Some("ReplicatedStorage.A.Sell"),
+                    ),
+                ],
+            ),
+            at(
+                "s.server.luau",
+                "server",
+                &[
+                    ("Buy", "RemoteEvent", "OnServerEvent", None),
+                    (
+                        "Sell",
+                        "RemoteEvent",
+                        "OnServerEvent",
+                        Some("ReplicatedStorage.B.Sell"),
+                    ),
+                ],
+            ),
+        ];
+        let edges = resolve(&files);
+        assert_eq!(
+            targets(&edges, "c.client.luau", "Buy"),
+            vec![(Some("s.server.luau"), INFERRED)]
+        );
+        assert_eq!(
+            targets(&edges, "c.client.luau", "Sell"),
+            vec![(None, UNRESOLVED)]
+        );
+        assert_eq!(
+            targets(&edges, "s.server.luau", "Sell"),
+            vec![(None, UNRESOLVED)]
+        );
+    }
+
+    #[test]
+    fn script_relative_paths_compare_in_the_file_tree_only() {
+        let files = vec![
+            at(
+                "src/a/Fire.client.luau",
+                "client",
+                &[
+                    (
+                        "Ping",
+                        "RemoteEvent",
+                        "FireServer",
+                        Some("script.Parent.Ping"),
+                    ),
+                    (
+                        "Pong",
+                        "RemoteEvent",
+                        "FireServer",
+                        Some("script.Parent.Pong"),
+                    ),
+                ],
+            ),
+            at(
+                "src/a/Hear.server.luau",
+                "server",
+                &[(
+                    "Ping",
+                    "RemoteEvent",
+                    "OnServerEvent",
+                    Some("script.Parent.Ping"),
+                )],
+            ),
+            at(
+                "src/b/Hear.server.luau",
+                "server",
+                &[
+                    (
+                        "Ping",
+                        "RemoteEvent",
+                        "OnServerEvent",
+                        Some("script.Parent.Ping"),
+                    ),
+                    // A service path cannot be compared with a file tree path.
+                    (
+                        "Pong",
+                        "RemoteEvent",
+                        "OnServerEvent",
+                        Some("ReplicatedStorage.Pong"),
+                    ),
+                ],
+            ),
+        ];
+        let edges = resolve(&files);
+        assert_eq!(
+            targets(&edges, "src/a/Fire.client.luau", "Ping"),
+            vec![(Some("src/a/Hear.server.luau"), INFERRED)]
+        );
+        assert_eq!(
+            targets(&edges, "src/a/Fire.client.luau", "Pong"),
+            vec![(Some("src/b/Hear.server.luau"), AMBIGUOUS)]
+        );
+    }
+
+    #[test]
+    fn unreliable_events_match_action_derived_remote_events() {
+        let files = vec![
+            at(
+                "c.client.luau",
+                "client",
+                &[
+                    ("Tick", "RemoteEvent", "OnClientEvent", None),
+                    ("Odd", "RemoteFunction", "OnClientEvent", None),
+                ],
+            ),
+            at(
+                "s.server.luau",
+                "server",
+                &[
+                    ("Tick", "UnreliableRemoteEvent", "FireAllClients", None),
+                    ("Odd", "UnreliableRemoteEvent", "FireAllClients", None),
+                ],
+            ),
+        ];
+        let edges = resolve(&files);
+        assert_eq!(
+            targets(&edges, "s.server.luau", "Tick"),
+            vec![(Some("c.client.luau"), INFERRED)]
+        );
+        assert_eq!(
+            targets(&edges, "s.server.luau", "Odd"),
+            vec![(Some("c.client.luau"), AMBIGUOUS)]
+        );
+    }
+
+    #[test]
+    fn remote_fanout_is_bounded_and_deduplicated_per_file() {
+        let mut files = vec![at(
+            "src/server/Hub.server.luau",
+            "server",
+            &[
+                ("Wide", "RemoteEvent", "FireAllClients", None),
+                ("Narrow", "RemoteEvent", "FireAllClients", None),
+            ],
+        )];
+        for i in 0..40 {
+            files.push(at(
+                &format!("src/client/W{i}.client.luau"),
+                "client",
+                &[
+                    ("Wide", "RemoteEvent", "OnClientEvent", None),
+                    ("Wide", "RemoteEvent", "OnClientEvent", None),
+                ],
+            ));
+        }
+        files.push(at(
+            "src/client/N.client.luau",
+            "client",
+            &[
+                ("Narrow", "RemoteEvent", "OnClientEvent", None),
+                ("Narrow", "", "OnClientEvent", None),
+            ],
+        ));
+        let edges = resolve(&files);
+        let hub = "src/server/Hub.server.luau";
+        assert_eq!(targets(&edges, hub, "Wide"), vec![(None, AMBIGUOUS)]);
+        assert_eq!(
+            targets(&edges, hub, "Narrow"),
+            vec![(Some("src/client/N.client.luau"), INFERRED)]
+        );
+
+        // Thousands of senders and receivers on one name stay linear.
+        let mut big = Vec::new();
+        for i in 0..3000 {
+            big.push(at(
+                &format!("src/client/C{i}.client.luau"),
+                "client",
+                &[("Spam", "RemoteEvent", "FireServer", None)],
+            ));
+            big.push(at(
+                &format!("src/server/S{i}.server.luau"),
+                "server",
+                &[("Spam", "RemoteEvent", "OnServerEvent", None)],
+            ));
+        }
+        let started = std::time::Instant::now();
+        let edges = resolve(&big);
+        assert_eq!(edges.len(), 3000);
+        assert!(
+            edges
+                .iter()
+                .all(|e| e.to.is_none() && e.confidence == AMBIGUOUS)
+        );
+        assert!(started.elapsed().as_secs() < 10);
+    }
+
+    #[test]
+    fn numeric_requires_are_unresolved_even_from_old_facts() {
+        let mut file = src("a.luau", "shared", &["1234"]);
+        file.facts.requires.push(Require {
+            expr: "5678".into(),
+            line: 2,
+            dynamic: true,
+        });
+        let edges = resolve(&[file]);
+        assert_eq!(targets(&edges, "a.luau", "1234"), vec![(None, UNRESOLVED)]);
+        assert_eq!(targets(&edges, "a.luau", "5678"), vec![(None, UNRESOLVED)]);
     }
 }

@@ -128,6 +128,14 @@ try {
             throw 'Luau inspection from the selected project failed.'
         }
         Write-Output 'Passed incremental Luau index, code, graph and bounded source inspection.'
+        $impact = Invoke-SmokeJson $rbx ($selected + @('impact', '--path', 'Prices.luau', '--depth', '1'))
+        $audit = Invoke-SmokeJson $rbx ($selected + @('audit', '--limit', '2'))
+        $brief = Invoke-SmokeJson $rbx ($selected + @('brief', '--query', 'Prices.quote', '--budget', '600'))
+        if ($impact.total -ne 1 -or $null -eq $audit.total -or $brief.estimated_tokens -gt 600 -or
+            ($brief | ConvertTo-Json -Depth 10) -notmatch 'Prices.luau') {
+            throw 'Project intelligence did not match the selected game or budget.'
+        }
+        Write-Output 'Passed change impact, audit and budgeted context through Renium.'
     } finally {
         Pop-Location
     }

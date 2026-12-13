@@ -387,7 +387,7 @@ impl Store {
     pub fn auxiliary(&self, purpose: &str) -> Result<PathBuf> {
         ensure!(self.ready, "Run braindead init before indexing this game");
         ensure!(
-            purpose.bytes().all(|c| c.is_ascii_lowercase()),
+            matches!(purpose, "index" | "runtime" | "regression"),
             "Invalid storage area"
         );
         let project = blake3::hash(self.root.as_os_str().as_encoded_bytes());

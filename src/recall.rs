@@ -57,6 +57,7 @@ tags tag tagged tagging gettagged addtag removetag hastag collectionservice geti
 interaction interact interacting trigger triggered proximityprompt proximitypromptservice clickdetector interaktion interagieren auslösen annäherung
 door doors gate gates unlock opening open schalter tür türen tor öffnen entriegeln
 events event signals signal connect connected disconnect fire bindableevent rbxscriptconnection onserverevent onclientevent fired touched ereignis verbinden verbindung
+clock clocks serverclock servertime getservertimenow countdown countdowns timer timers roundtimer roundtime uhr uhren rundenzeit rundentimer restzeit zeitgeber serverzeit uhrzeit zeitsynchronisation
 timing delay timeout waits wait waiting infiniteyield waitforchild findfirstchild hängt warten zeitüberschreitung
 teleport teleportation teleports teleportservice teleportasync teleportieren serverwechsel
 matchmaking matchmaker lobby lobbies queue teleportasync teleportoptions teleporttoprivateserver reserveserver reserveserverasync reservedserveraccesscode privateserver matchmakingservice spielersuche reservieren
@@ -273,6 +274,13 @@ impl Query {
             phrase,
         }
     }
+}
+
+pub(crate) fn signals(raw: &str) -> BTreeSet<String> {
+    let q = Query::new(raw);
+    let mut keys = q.terms;
+    keys.extend(q.concepts.into_iter().map(|name| format!("@{name}")));
+    keys
 }
 
 // Learn one-hop associations from repeated title/tag co-occurrences. Counts are

@@ -1,0 +1,121 @@
+{
+  "schema": 1,
+  "fixture_version": "context-1",
+  "description": "Agent tasks for the context benchmark. Facts are matched case-insensitively with collapsed whitespace against everything the scripted agent read. 'memory' facts exist only in memory text, 'code' facts only in the mutated game sources, 'status' facts need the memory's ID and one of the status words in the same result entry. Negative tasks have no facts; 'forbidden' lists decoy facts that must not be surfaced. Do not edit without bumping fixture_version.",
+  "tasks": [
+    {"id": "T01", "lang": "en", "kind": "positive",
+     "prompt": "Players report that buying a gem pack sometimes grants the gems twice. Fix the receipt handling.",
+     "query": "duplicate gem grant ProcessReceipt", "alt_query": "developer product receipt",
+     "grep": ["ProcessReceipt", "PurchaseLedger"],
+     "relevant": ["receipt_ledger_fix", "receipt_rule"],
+     "facts": [
+       {"id": "ledger", "origin": "memory", "any": ["ledger entry keyed by receipt.PurchaseId"]},
+       {"id": "evidence", "origin": "memory", "any": ["no duplicate grants in 40 purchases"]},
+       {"id": "linked_rule", "origin": "memory", "any": ["Only return PurchaseGranted after the grant is persisted"]},
+       {"id": "code", "origin": "code", "any": ["PurchaseLedger:UpdateAsync(receipt.PurchaseId"]}
+     ]},
+    {"id": "T02", "lang": "de", "kind": "positive",
+     "prompt": "Über den PurchaseItem-Remote kommen zu große Mengen an. Welche Obergrenze gilt im Code, und ist die gespeicherte Regel noch aktuell?",
+     "query": "PurchaseItem Menge Obergrenze Validierung", "alt_query": "RemoteGuard PurchaseItem quantity",
+     "grep": ["MAX_QUANTITY"],
+     "relevant": ["remote_validation_rule", "remote_exploit_playtest"],
+     "facts": [
+       {"id": "stale", "origin": "status", "note": "remote_validation_rule", "words": ["changed", "stale", "modified", "outdated"]},
+       {"id": "cooldown", "origin": "memory", "any": ["0.25 second per-player cooldown"]},
+       {"id": "code", "origin": "code", "any": ["MAX_QUANTITY = 25"]}
+     ]},
+    {"id": "T03", "lang": "en", "kind": "positive",
+     "prompt": "After teleporting between lobby and arena some players lose progress. Before touching DataService, find out how the session lock works and what was tested.",
+     "query": "session lock teleport profile overwrite", "alt_query": "DataService session lock",
+     "grep": ["LOCK_TIMEOUT_SECONDS"],
+     "relevant": ["session_lock_decision", "session_lock_playtest"],
+     "facts": [
+       {"id": "takeover", "origin": "memory", "any": ["takes over a lock older than 30 seconds"]},
+       {"id": "rejected", "origin": "memory", "any": ["Rejected alternative: a MemoryStore lock"]},
+       {"id": "evidence", "origin": "memory", "any": ["With the lock 0 of 120 hops lost data"]},
+       {"id": "code", "origin": "code", "any": ["LOCK_TIMEOUT_SECONDS = 30"]}
+     ]},
+    {"id": "T04", "lang": "de", "kind": "positive",
+     "prompt": "Das Autosave soll öfter laufen. Wo ist das Intervall definiert, welcher Wert gilt jetzt, und welche Budget-Grenze müssen wir beachten?",
+     "query": "Autosave Intervall DataStore Budget", "alt_query": "autosave interval write budget",
+     "grep": ["AUTOSAVE_INTERVAL"],
+     "relevant": ["autosave_budget_fix"],
+     "facts": [
+       {"id": "stale", "origin": "status", "note": "autosave_budget_fix", "words": ["changed", "stale", "modified", "outdated"]},
+       {"id": "budget", "origin": "memory", "any": ["keep at most one write per key every 6 seconds"]},
+       {"id": "code", "origin": "code", "any": ["Config.AUTOSAVE_INTERVAL = 180"]}
+     ]},
+    {"id": "T05", "lang": "en", "kind": "positive",
+     "prompt": "A pet was duplicated when the server shut down during a trade. What do we know, is it fixed, and what is the next step?",
+     "query": "pet duplicated trade shutdown", "alt_query": "TradeService escrow BindToClose",
+     "grep": ["commitEscrow", "shuttingDown"],
+     "relevant": ["trade_dupe_playtest", "trade_escrow_fix", "trade_handoff"],
+     "facts": [
+       {"id": "repro", "origin": "memory", "any": ["Reproduced 4 of 10 times"]},
+       {"id": "verified", "origin": "memory", "any": ["0 of 10 scripted shutdowns duplicated a pet"]},
+       {"id": "next", "origin": "memory", "any": ["send a TradeCancelled notice to both players"]},
+       {"id": "code", "origin": "code", "any": ["if not offer or shuttingDown then"]}
+     ]},
+    {"id": "T06", "lang": "de", "kind": "positive",
+     "prompt": "Die Rundenzeit im HUD läuft bei manchen Spielern falsch. Gibt es bekannte Ursachen, und wie rechnet der Client aktuell?",
+     "query": "Rundenzeit Countdown Client falsch", "alt_query": "round timer client clock drift",
+     "grep": ["GetServerTimeNow"],
+     "relevant": ["round_timer_knowledge", "round_timer_fix"],
+     "facts": [
+       {"id": "cause", "origin": "memory", "any": ["caused a 40 second drift"]},
+       {"id": "verified", "origin": "memory", "any": ["system clock set 3 minutes ahead"]},
+       {"id": "code", "origin": "code", "any": ["local remaining = endsAt - workspace:GetServerTimeNow()"]}
+     ]},
+    {"id": "T07", "lang": "en", "kind": "positive",
+     "prompt": "The leaderboard stopped updating. There is an older note about OrderedDataStore pages. Is it still valid, and where does the leaderboard code live now?",
+     "query": "leaderboard OrderedDataStore pages", "alt_query": "GetSortedAsync leaderboard",
+     "grep": ["OrderedDataStore"],
+     "relevant": ["leaderboard_note"],
+     "facts": [
+       {"id": "gone", "origin": "status", "note": "leaderboard_note", "words": ["unavailable", "missing", "deleted", "removed", "stale"]},
+       {"id": "limit", "origin": "memory", "any": ["ranks beyond 100 are never shown"]},
+       {"id": "code", "origin": "code", "any": ["GetOrderedDataStore(\"TopCoins_v2\")"]}
+     ]},
+    {"id": "T08", "lang": "de", "kind": "positive",
+     "prompt": "Spieler können über EquipPet Pets ausrüsten, die ihnen nicht gehören. Welche Regel gilt, welcher Fix existiert, und wo wird es im Code geprüft?",
+     "query": "EquipPet fremde Pets ausrüsten Besitz", "alt_query": "pet ownership EquipPet exploit",
+     "grep": ["OwnedPets[args.petId]"],
+     "relevant": ["pet_ownership_rule", "pet_equip_fix"],
+     "facts": [
+       {"id": "rule", "origin": "memory", "any": ["Look up OwnedPets in the server profile"]},
+       {"id": "fix", "origin": "memory", "any": ["equipped legendary glint_owl pets"]},
+       {"id": "code", "origin": "code", "any": ["if not profile.Data.OwnedPets[args.petId] then"]}
+     ]},
+    {"id": "T09", "lang": "en", "kind": "positive",
+     "prompt": "Continue the unfinished daily reward streak work.",
+     "query": "daily reward streak handoff", "alt_query": "DailyRewards next action",
+     "grep": ["STREAK_RESET_HOURS", "DailyRewards.start"],
+     "relevant": ["daily_handoff", "daily_task"],
+     "facts": [
+       {"id": "next", "origin": "memory", "any": ["fire a ClaimDailyReward result back to the client"]},
+       {"id": "blocker", "origin": "memory", "any": ["DailyRewards.start() is not called from the server bootstrap"]},
+       {"id": "code", "origin": "code", "any": ["local STREAK_RESET_HOURS = 48"]}
+     ]},
+    {"id": "T10", "lang": "de", "kind": "positive",
+     "prompt": "Warum kann der Server hängen, wenn wir InvokeClient benutzen, und haben wir das beim Handel schon einmal behoben?",
+     "query": "InvokeClient Server hängt", "alt_query": "RemoteFunction InvokeClient hang trade",
+     "grep": ["InvokeClient"],
+     "relevant": ["invokeclient_rule", "invokeclient_fix"],
+     "facts": [
+       {"id": "why", "origin": "memory", "any": ["hang the server thread forever"]},
+       {"id": "fixed", "origin": "memory", "any": ["froze when the receiver left"]}
+     ]},
+    {"id": "N01", "lang": "en", "kind": "negative",
+     "prompt": "How should we set up spatial voice chat for teams?",
+     "query": "spatial voice chat teams", "alt_query": null, "grep": [],
+     "relevant": [], "facts": [], "forbidden": ["MusicVolume attribute"]},
+    {"id": "N02", "lang": "de", "kind": "negative",
+     "prompt": "Wie binden wir In-Game-Werbung (Immersive Ads) in der Lobby ein?",
+     "query": "Immersive Ads Werbung Lobby", "alt_query": null, "grep": [],
+     "relevant": [], "facts": [], "forbidden": ["HoldDuration 0"]},
+    {"id": "N03", "lang": "en", "kind": "negative",
+     "prompt": "Send moderation logs to a Discord webhook.",
+     "query": "Discord webhook moderation logs HttpService", "alt_query": null, "grep": [],
+     "relevant": [], "facts": [], "forbidden": ["LogOnboardingFunnelStepEvent"]}
+  ]
+}

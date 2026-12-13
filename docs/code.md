@@ -28,8 +28,7 @@ Only connect a client you trust with access to the game's scripts.
   to 100 and a targeted query to prioritize a particular identifier.
 - `source` takes the exact relative path reported by the index, with forward
   slashes. It reads up to 100 lines and 16 KiB, starting at `--line`. Repeat
-  from the previous `end_line` plus one to continue. Changes between the
-  scan and the read require a retry.
+  from the previous `end_line` plus one to continue. Only the requested path is checked and read. Recheck the file if the project changed since your last query.
 - `graph` points from the importer to the required module and from a remote
   sender to a possible receiver. Use `--path` to inspect either endpoint.
   Each edge includes its line in the originating file. Use `--query` to
@@ -50,9 +49,39 @@ event actually fired. File suffixes and conventional Roblox folders guide
 the client, server and shared labels. Syntax errors can produce partial
 facts. Check the original file before acting on them.
 
+## Plan a change
+
+From the Parcel Shop folder, try these commands in order.
+
+```sh
+braindead brief --query "PurchaseParcel" --budget 900
+braindead impact --path src/server/Pricing.luau --depth 1
+braindead impact --path src/server/Pricing.luau --limit 8
+braindead audit --limit 5
+```
+
+The first impact request shows direct dependents. The second follows the
+chain, recording the shortest distance and the weakest confidence on its
+route. Remote operations count in both directions. Unresolved edges have
+no definite destination. Open the dashboard to explore adjacent files.
+Review [audit evidence](audit.md) before treating a system as unused.
+
+Use `brief` for one focused question. Add `--path` for a known file or
+`--scope project` to restrict the memories to Git-shared notes. Code
+always belongs to the current game. Use `get --id ID` to expand a note
+or `source` to verify a reported line. Read warnings before relying on
+absence of evidence. A partial response may leave out relevant items.
+
+`--budget` accepts 128 to 16,000 units. The default is 900. One unit
+allows three bytes of compact UTF-8 JSON. This estimate excludes the
+client's transport envelope and subsequent requests. A particular
+tokenizer can consume more or fewer tokens. `context --budget N` uses
+the same compact format. Without a budget, context keeps its original
+memory-only response.
+
 ## Index lifecycle
 
-Each code request walks the game and hashes UTF-8 `.lua` and `.luau` files
+Each index-backed request except a direct source excerpt walks the game and hashes UTF-8 `.lua` and `.luau` files
 with CRLF normalized to LF. Only changed or new files need another Luau
 parse. The full_moon syntax tree yields declarations and references.
 The cache holds extracted facts and hashes, including names and import
