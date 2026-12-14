@@ -177,6 +177,12 @@ fn run_server(game: &Path, home: &Path, modern: bool, test: impl FnOnce(&mut Cal
     for name in expected {
         assert!(tools.iter().any(|tool| tool["name"] == name));
     }
+    for tool in tools {
+        assert_ne!(
+            tool["inputSchema"]["$schema"], "https://json-schema.org/draft/2020-12/schema",
+            "{tool}"
+        );
+    }
     let learn = tools.iter().find(|t| t["name"] == "learn").unwrap();
     let fields = &learn["inputSchema"]["properties"];
     assert_eq!(fields.as_object().unwrap().len(), 1);

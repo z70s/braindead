@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking change.** CLI data commands now print compact JSON by default.
+  Scripts that parsed the text from `list`, `search` or `context` should
+  read `results`, `total` and `warnings` from stdout. CLI errors use JSON
+  on stderr. Existing `--json` calls still work.
+  [Output formats and exceptions](docs/agents.md#parse-cli-results-and-errors).
+- After setup, `init` and `doctor` suggest `braindead brief` for the first
+  lookup. The updated agent guide recommends following returned paths
+  directly. Run `braindead init --agents` to refresh unmodified guides.
+- When a query identifies a method, `brief` skips symbols that matched
+  only its module name. Use `--path` to focus on a specific file.
+- Build the MCP tool catalog once per server and omit repeated default
+  schema declarations. Both text and structured results remain available.
+
 ## 0.7.0
 
 - **Breaking change.** Removed the browser dashboard and its loopback HTTP

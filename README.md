@@ -34,7 +34,9 @@ An agent with shell access can start in the game directory with one request.
 braindead --json brief --query "parcel pricing" --budget 900
 ```
 
-A brief can include relevant memories, symbols, dependencies and tests. The budget limits compact JSON to three UTF-8 bytes per unit. Actual token counts depend on the tokenizer. If `partial` is true, follow the relevant `next` hint. Check the exit code and read ordinary CLI errors from stderr.
+Data commands now print compact JSON by default in source builds. Keep `--json` for compatibility with 0.7.0. Check the exit code and parse JSON errors from stderr.
+
+A brief can include relevant memories, symbols, dependencies and tests. The budget limits compact JSON to three UTF-8 bytes per unit. Actual token counts depend on the tokenizer. If `partial` is true, follow the relevant `next` hint.
 
 ### MCP over stdio
 

@@ -68,7 +68,7 @@ fn dispatch(root: &Path, command: &str, args: Value) -> Result<Value> {
     let store = Store::open(root, command == "init")?;
     match command {
         "init" => {
-            Ok(json!({"root":display_root(&store.root),"ready":true,"next":"braindead context"}))
+            Ok(json!({"root":display_root(&store.root),"ready":true,"next":"braindead brief"}))
         }
         "doctor" => {
             let (all, warnings) = store.all(None)?;
@@ -82,7 +82,7 @@ fn dispatch(root: &Path, command: &str, args: Value) -> Result<Value> {
                 "root":display_root(&store.root),"version":env!("CARGO_PKG_VERSION"),
                 "ready":store.ready(),
                 "mode":if store.ready() {"project"} else {"global-only"},
-                "next":if store.ready() {"braindead context"} else {"Run braindead init to enable project and private memories"},
+                "next":if store.ready() {"braindead brief"} else {"Run braindead init to enable project and private memories"},
                 "renium":store.root.join("renium.project.jsonc").is_file(),
                 "entries":all.len(),"review":stale,"warnings":warnings,
                 "scopes":{"global":count("global"), "project":count("project"), "private":count("private")}
@@ -186,7 +186,6 @@ fn cli() -> Command {
         .version(env!("CARGO_PKG_VERSION"))
         .about(env!("CARGO_PKG_DESCRIPTION"))
         .subcommand_required(true)
-        .arg_required_else_help(true)
         .arg(
             Arg::new("root")
                 .long("root")
@@ -194,7 +193,13 @@ fn cli() -> Command {
                 .value_parser(clap::value_parser!(PathBuf))
                 .help("Start in this game directory"),
         )
-        .arg(flag("json", "Print machine-readable JSON").global(true))
+        .arg(
+            flag(
+                "json",
+                "Wrap trace-module in JSON. Data commands already use JSON",
+            )
+            .global(true),
+        )
         .subcommand(Command::new("plugin").hide(true))
         .subcommand(
             Command::new("consolidate")
@@ -286,6 +291,7 @@ fn install_guides(root: &Path) -> Result<()> {
         include_str!("../tests/fixtures/agent-v040.md"),
         include_str!("../tests/fixtures/agent-v050.md"),
         include_str!("../tests/fixtures/agent-v060.md"),
+        include_str!("../tests/fixtures/agent-v070.md"),
     ];
     let mut pending = Vec::new();
     for name in ["AGENTS.md", "CLAUDE.md"] {
@@ -420,49 +426,7 @@ fn execute(args: &clap::ArgMatches) -> Result<ExitCode> {
         install_guides(&Store::open(&root, false)?.root)?;
         output["guides"] = json!(["AGENTS.md", "CLAUDE.md"]);
     }
-    if args.get_flag("json")
-        || output.get("estimated_tokens").is_some()
-        || matches!(name, "results" | "inspect" | "architecture" | "plan")
-    {
-        println!("{output}");
-    } else if let Some(results) = output["results"].as_array() {
-        println!(
-            "Braindead  ·  {} of {} memories",
-            results.len(),
-            output["total"]
-        );
-        for v in results {
-            println!(
-                "\n{}  [{}/{}]  {}",
-                v["title"].as_str().unwrap(),
-                v["scope"].as_str().unwrap(),
-                v["kind"].as_str().unwrap(),
-                v["id"].as_str().unwrap()
-            );
-            if let Some(path) = v["path"].as_str() {
-                println!("  {path}  ({})", v["source_status"].as_str().unwrap());
-            }
-            if v["helpful"].as_u64().unwrap_or(0) > 0 || v["unhelpful"].as_u64().unwrap_or(0) > 0 {
-                println!("  {} helpful, {} unhelpful", v["helpful"], v["unhelpful"]);
-            }
-            if let Some(links) = v["links"].as_array().filter(|l| !l.is_empty()) {
-                println!(
-                    "  Related: {}",
-                    links
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
-            }
-            println!("  {}", v["text"].as_str().unwrap());
-        }
-        for msg in output["warnings"].as_array().unwrap() {
-            eprintln!("{}", msg.as_str().unwrap());
-        }
-    } else {
-        println!("{}", serde_json::to_string_pretty(&output)?);
-    }
+    println!("{output}");
     Ok(ExitCode::SUCCESS)
 }
 fn error_code(err: &anyhow::Error) -> &'static str {
@@ -477,21 +441,27 @@ fn error_code(err: &anyhow::Error) -> &'static str {
 
 fn main() -> ExitCode {
     let args = cli().try_get_matches().unwrap_or_else(|err| {
-        if err.use_stderr() && std::env::args_os().skip(1).take_while(|x| x!="--").any(|x| x=="--json") {
-            eprintln!("{}",json!({"code":"invalid_arguments","message":err.to_string().lines().next().unwrap_or("Invalid arguments")}));
-            std::process::exit(2)
+        if !err.use_stderr() {
+            // --help and --version stay human-readable on stdout.
+            err.exit()
         }
-        err.exit()
+        let message = if err.kind() == clap::error::ErrorKind::MissingSubcommand {
+            "Specify a command. Run braindead --help to list them.".to_owned()
+        } else {
+            // Keep the argument names but omit clap's usage and help sections.
+            let text = err.to_string();
+            let first = text.split("\n\n").next().unwrap_or_default();
+            let first = first.strip_prefix("error: ").unwrap_or(first);
+            first.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        eprintln!("{}", json!({"code":"invalid_arguments","message":message}));
+        std::process::exit(2)
     });
     execute(&args).unwrap_or_else(|e| {
-        if args.get_flag("json") {
-            eprintln!(
-                "{}",
-                json!({"code":error_code(&e),"message":format!("{e:#}")})
-            );
-        } else {
-            eprintln!("braindead: {e:#}");
-        }
+        eprintln!(
+            "{}",
+            json!({"code":error_code(&e),"message":format!("{e:#}")})
+        );
         ExitCode::FAILURE
     })
 }

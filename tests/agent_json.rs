@@ -285,3 +285,69 @@ fn removed_dashboard_command_is_a_json_usage_error() {
     // --help also keeps a reintroduced command from starting a server in CI.
     game.error(&["dashboard", "--help"], "invalid_arguments");
 }
+
+#[test]
+fn default_data_output_matches_compact_json() {
+    let game = Game::new();
+    let run = |args: &[&str]| {
+        let out = game.process().args(args).output().unwrap();
+        assert!(
+            out.status.success() && out.stderr.is_empty(),
+            "{args:?}: {out:?}"
+        );
+        let expected = game.json(args);
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("{expected}\n")
+        );
+        expected
+    };
+    assert_eq!(run(&["init"])["next"], "braindead brief");
+    let saved = game.json(&[
+        "save",
+        "--kind",
+        "decision",
+        "--title",
+        "Wallet",
+        "--text",
+        "Use integer coins.",
+    ]);
+    assert_eq!(run(&["doctor"])["next"], "braindead brief");
+    for args in [
+        &["list"][..],
+        &["search", "--query", "coins"],
+        &["context", "--query", "coins"],
+    ] {
+        let page = run(args);
+        assert_eq!(page["results"][0]["id"], saved["id"]);
+        assert_eq!(page["results"][0]["updated"], saved["updated"]);
+        assert_eq!(page["warnings"], json!([]));
+    }
+}
+
+#[test]
+fn default_errors_are_json_but_help_and_version_remain_text() {
+    let game = Game::new();
+    for (args, code, exit, hint) in [
+        (&[][..], "invalid_arguments", 2, "--help"),
+        (&["--json"], "invalid_arguments", 2, "--help"),
+        (&["get"], "invalid_arguments", 2, "--id"),
+        (&["get", "--id", "p-0000000000000000"], "not_found", 1, ""),
+    ] {
+        let out = game.process().args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(exit), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty());
+        let err: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], code, "{err}");
+        let message = err["message"].as_str().unwrap();
+        assert!(!message.is_empty() && message.contains(hint), "{err}");
+    }
+    for (flag, expected) in [
+        ("--help", "Usage:"),
+        ("--version", env!("CARGO_PKG_VERSION")),
+    ] {
+        let out = game.process().arg(flag).output().unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        assert!(String::from_utf8(out.stdout).unwrap().contains(expected));
+    }
+}

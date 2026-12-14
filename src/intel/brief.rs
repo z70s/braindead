@@ -7,6 +7,7 @@
 use super::{
     graph::{Edge, confidence_rank},
     index::{Index, Source},
+    luau::Symbol,
 };
 use crate::{
     Args,
@@ -15,7 +16,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Runtime and test adapters supply compact, already scoped observations.
 /// Never put a raw transcript or a player identifier in these fields.
@@ -327,6 +328,15 @@ impl Query {
         false
     }
 
+    fn mentions(&self, name: &str) -> bool {
+        let lower = name.to_lowercase();
+        self.exact.match_indices(&lower).any(|(i, _)| {
+            let free = |c: Option<char>| !c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+            free(self.exact[..i].chars().next_back())
+                && free(self.exact[i + lower.len()..].chars().next())
+        })
+    }
+
     fn score(&self, text: &str) -> usize {
         if self.exact.is_empty() {
             return 0;
@@ -435,6 +445,42 @@ enum Role {
     Diagnostic,
 }
 
+// A named method takes precedence over its module and siblings that
+// matched only the module name. Compare Luau owners case-sensitively.
+fn focus_members(symbols: &mut Vec<(usize, &Symbol)>, q: &Query) {
+    let mut focused = HashSet::new();
+    let mut owner_only = HashMap::new();
+    for (_, symbol) in symbols.iter() {
+        let name = symbol.name.as_str();
+        let Some((owner, _)) = name.rsplit_once(['.', ':']) else {
+            continue;
+        };
+        // Use the same full-name signals as score(). Parsing the member
+        // alone can discard API fragments such as Receipt in ProcessReceipt.
+        let full = recall::signals(name);
+        let prefix = recall::signals(owner);
+        let mut extra = full
+            .intersection(&q.terms)
+            .filter(|s| !prefix.contains(*s))
+            .peekable();
+        if q.mentions(name) {
+            focused.insert(owner);
+        } else if extra.peek().is_none() {
+            owner_only.insert(name, owner);
+        } else if extra.any(|s| !s.starts_with('@') && !generic(s)) {
+            // Alias matches are worth keeping, but cannot hide other symbols.
+            focused.insert(owner);
+        }
+    }
+    symbols.retain(|(_, s)| {
+        let name = s.name.as_str();
+        !(s.kind == "module" && focused.contains(name)
+            || owner_only
+                .get(name)
+                .is_some_and(|owner| focused.contains(owner)))
+    });
+}
+
 // Only matched names carry lines. A file without a matching anchor gets no
 // line, so nobody opens it at an arbitrary place.
 fn code_row(
@@ -462,6 +508,9 @@ fn code_row(
         .filter(|(score, _)| *score > 0)
         .collect();
     symbols.sort_by_key(|(score, s)| (std::cmp::Reverse(*score), !public(&s.kind), s.line));
+    if role == Role::Hit && symbols.len() > 1 {
+        focus_members(&mut symbols, q);
+    }
     let mut remotes: Vec<_> = facts
         .remotes
         .iter()
@@ -1568,6 +1617,80 @@ mod tests {
         assert_eq!(row["requires"][1]["line"], 6);
         let (row, _) = code_row(&f, &Query::new(""), Role::Hit, 3, &HashSet::new());
         assert_eq!(row["symbols"][1]["line"], 5);
+    }
+
+    fn ledger_row(query: &str, role: Role) -> Value {
+        let mut f = file("src/shared/Ledger.luau");
+        for (line, name) in [
+            (1, "Ledger"),
+            (5, "Ledger.new"),
+            (12, "Ledger:Clear"),
+            (20, "Ledger:Reset"),
+            (33, "Ledger.Flush"),
+            (44, "Clock:Reset"),
+            (50, "resetAll"),
+            (55, "Ledger.ProcessReceipt"),
+            (60, "Ledger.Purchase"),
+            (70, "ledger.new"),
+        ] {
+            f.facts.symbols.push(Symbol {
+                name: name.into(),
+                kind: if line == 1 { "module" } else { "function" }.into(),
+                line,
+                end_line: line,
+            });
+        }
+        let (row, short) = code_row(&f, &Query::new(query), role, 12, &HashSet::new());
+        assert_eq!(row["line"], short["line"]);
+        row
+    }
+
+    fn names(row: &Value) -> Vec<&str> {
+        row["symbols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["name"].as_str().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn member_focus_only_drops_matches_explained_by_the_owner() {
+        let row = ledger_row("ledger reset flush", Role::Hit);
+        let shown = names(&row);
+        assert_eq!(shown[0], "Ledger:Reset", "{row}");
+        assert_eq!(row["line"], 20);
+        for kept in ["Ledger.Flush", "Clock:Reset", "resetAll", "ledger.new"] {
+            assert!(shown.contains(&kept), "{row}");
+        }
+        for dropped in ["Ledger", "Ledger.new", "Ledger:Clear"] {
+            assert!(!shown.contains(&dropped), "{row}");
+        }
+        // Keep both a CamelCase API fragment and a synonym for receipt.
+        let row = ledger_row("ledger reset receipt", Role::Hit);
+        for kept in ["Ledger:Reset", "Ledger.ProcessReceipt", "Ledger.Purchase"] {
+            assert!(names(&row).contains(&kept), "{row}");
+        }
+    }
+
+    #[test]
+    fn member_focus_respects_explicit_names_module_and_path_requests() {
+        let row = ledger_row("Ledger.new", Role::Hit);
+        assert_eq!(row["line"], 5);
+        let row = ledger_row("fix Ledger.new reset", Role::Hit);
+        assert!(names(&row).contains(&"Ledger.new"));
+        assert!(names(&row).contains(&"Ledger:Reset"));
+        assert!(!names(&row).contains(&"Ledger:Clear"));
+        for (query, role) in [
+            ("Ledger", Role::Hit),
+            ("ledger new", Role::Hit),
+            ("ledger reset", Role::Target),
+        ] {
+            let row = ledger_row(query, role);
+            for kept in ["Ledger", "Ledger.new", "Ledger:Clear", "Ledger:Reset"] {
+                assert!(names(&row).contains(&kept), "{query}: {row}");
+            }
+        }
     }
 
     #[test]

@@ -30,8 +30,13 @@ three bytes per unit, excluding transport overhead. Token counts are
 estimates. If `partial` is true, follow a relevant `next` hint. Use `context`
 for handoffs. Adding `--budget` to `context` requests a brief.
 
-Start with a distinctive symbol or a small window of 8–16 lines around a
-match. Expand it when you need more context, especially for stale notes.
+For an MCP integration, consume `structuredContent` when available and
+fall back to the text block. Both contain the same JSON. Pass only one
+copy to the model.
+
+When a brief names the file, search that file for the exact symbol or
+read 8–16 lines around the match. Widen the search when the evidence is
+incomplete or stale.
 In [multi-file repair trials](../benchmarks/agents/RESULTS.md), focused
 reads reduced the cost of the workflow that started with `brief`. Local
 search with access to the same notes still used fewer tokens overall.
@@ -103,11 +108,19 @@ and use only IDs from that selection for `get` and `update`. Those commands
 derive the scope from the ID. `architecture` shows project references only.
 Keep `timeline` and `results` private.
 
-## Handle failures
+## Parse CLI results and errors
 
-With `--json`, parse successful output from stdout and errors from stderr
-as `{"code":"…","message":"…"}`. Invalid arguments exit 2 with
-`invalid_arguments`. Dispatch failures exit 1 with `not_found`,
+Data commands print one compact JSON object on stdout by default. Keep
+`--json` in scripts that also run on 0.7.0. When migrating from the old
+text output of `list`, `search` or `context`, read the `results`, `total`
+and `warnings` fields. The JSON includes revision and ranking metadata
+where applicable, so it can be longer than the old text.
+
+Help and version output stay plain text. `trace-module` emits Luau unless
+you request its JSON wrapper with `--json`. `test` forwards Renium output.
+
+Read CLI errors from stderr as `{"code":"…","message":"…"}`. Invalid
+arguments exit 2 with `invalid_arguments`. Dispatch failures exit 1 with `not_found`,
 `revision_conflict` or `request_failed`. On MCP tool failures check
 `isError` and `structuredContent.code`. Protocol validation can fail earlier.
 Renium plugin replies carry `ok` and either `result` or `code` and `error`.
