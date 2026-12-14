@@ -4,7 +4,7 @@
 
 Braindead connects saved decisions to Luau source, follows dependencies across your game and selects regression checks for the files you change.
 
-On [10 scripted retrieval tasks](#token-cost), the unreleased `brief` workflow used **36% fewer tokens per solved task** than `context` in 0.3.0, including follow-up calls. For three small fixes in a separate agent trial, direct file lookup cost less.
+On [10 scripted retrieval tasks](#token-cost) with local search, the unreleased `brief` workflow used **35% fewer tokens per solved task** than `context` in 0.3.0, including follow-up calls. For three small fixes in a separate agent trial, direct file lookup cost less.
 
 [Download 0.6.0](https://github.com/z70s/braindead/releases/tag/v0.6.0) · [Agent guide](docs/agents.md) · [Try Parcel Shop](#try-parcel-shop)
 
@@ -111,16 +111,16 @@ braindead --json context --query "Parcel pricing"
 
 ## Token cost
 
-Both workflows solved all 10 synthetic Roblox retrieval tasks with the same local search policy. Counts include command inputs and outputs, follow-up calls and local reads, measured with `cl100k_base`.
+Both workflows solved all 10 synthetic Roblox retrieval tasks with the same local search policy. The table shows medians across three runs. We counted command inputs, outputs, follow-ups and local reads using `cl100k_base`.
 
 | Workflow | Calls | Tokens per solved task |
 | --- | ---: | ---: |
-| 0.3.0 release · `context` | 26 | 759.0 |
-| Current source build (unreleased) · `brief` | 22 | 486.9 |
+| 0.3.0 release · `context` | 26 | 761.7 |
+| Current source build (unreleased) · `brief` | 22 | 495.0 |
 
-Requesting source excerpts first took 33 calls and 635.3 tokens per solved task versus 26 calls and 761.9 for that run's control. On three unrelated queries, `brief` returned no memories in all three cases. The control passed one.
+Requesting source excerpts first took 38 calls and 733.4 tokens per solved task versus 26 calls and 761.6 for the control. In a separate [agent trial](benchmarks/context/RESULTS.md#small-fix-trial) on three small code fixes, starting with `brief` cost 18.5% more tool tokens than direct local search.
 
-This [benchmark](benchmarks/context/RESULTS.md#precision-build) covers one small game. It excludes model reasoning, shared prompts and MCP overhead. [Repeat the comparison](benchmarks/context/RESULTS.md#reproduce) or see the [agent trial](benchmarks/context/RESULTS.md#small-fix-trial).
+The [retrieval benchmark](benchmarks/context/RESULTS.md#precision-build) covers one small game. It excludes model reasoning, shared prompts and MCP overhead. [Repeat the comparison](benchmarks/context/RESULTS.md#reproduce).
 
 ## What your agent remembers
 

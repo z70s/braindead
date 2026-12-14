@@ -65,6 +65,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python scripts/package.py --verify-only
+      - run: python -B -m unittest discover -s benchmarks/context
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: python scripts/notices.py --check

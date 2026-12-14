@@ -2,28 +2,44 @@
 
 ## Precision build
 
-The updated `brief` workflow used 486.9 tokens per solved task with local
-lookup, down 12.2% from 554.4 in [the previous build](#retrieval-build)
-at `96a9e88`. Both solved ten tasks in 22 calls on the same synthetic
-Roblox game. Mean memory precision went from 0.808 to 0.900. Recall stayed
-at 1.000. Both builds passed all three unrelated-query controls.
+With local lookup, `brief` used 495.0 tokens per solved task, down
+10.7% from 554.5 at `96a9e88`. Both solved all ten tasks in 22 calls.
+Mean memory precision went from 0.808 to 0.900. Recall stayed at 1.000.
 
-| Policy | Workflow | Solved | Calls | Total tokens | Tokens per solved task |
+| Policy | Workflow | Solved | Calls | Median tokens per solved task | Range |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Local lookup | 0.3.0 `context` | 10/10 | 26 | 7,590 | 759.0 |
-| Local lookup | Updated `brief` | 10/10 | 22 | 4,869 | 486.9 |
-| Excerpts first | 0.3.0 `context` control | 10/10 | 26 | 7,619 | 761.9 |
-| Excerpts first | Updated `brief` | 10/10 | 33 | 6,353 | 635.3 |
+| Local lookup | `96a9e88` · `brief` | 10/10 | 22 | 554.5 | 553.7–555.1 |
+| Local lookup | 0.3.0 · `context` | 10/10 | 26 | 761.7 | 760.0–763.6 |
+| Local lookup | Source · `brief` | 10/10 | 22 | 495.0 | 494.3–495.2 |
+| Excerpts first | 0.3.0 · `context` | 10/10 | 26 | 761.6 | 754.2–765.5 |
+| Excerpts first | Source · `brief` | 10/10 | 38 | 733.4 | 733.0–733.7 |
 
-The [per-call measurements](results-precision.json) include inputs,
-outputs, follow-up calls, grep and file reads. All four runs retrieved
-the 32 required facts, with local lookups on nine tasks in each run.
-The 0.3.0 control passed one of three unrelated-query checks.
+Each row summarizes three fresh runs of the same ten tasks on the synthetic
+`context-1` game. The [measurement record](results-accounted.json) includes
+all three totals, first-run calls, executable digests and settings. Each
+policy has its own 0.3.0 control because generated memory IDs vary in token
+length. [Repeat the comparison](#reproduce) with a 900-unit budget.
 
-These are single runs of [the scripted policies](#reproduce) on
-`context-1` with a 900-unit budget, a Windows x64 debug candidate and
-`cl100k_base`. Memory IDs vary in token length. We exclude shared prompts,
-model reasoning and MCP overhead. Results depend on the lookup strategy.
+The count includes command inputs and outputs, follow-up calls, grep and
+local file reads, using `cl100k_base` on Windows x64 with debug builds for
+`brief`. It excludes shared prompts, model reasoning and MCP overhead.
+All runs returned the 32 required facts. Local lookup was still needed on
+nine tasks when skipping excerpts and seven with excerpts first.
+Both `brief` builds returned no memories across all three unrelated queries.
+The 0.3.0 control returned 15 entries and avoided the specified decoy once.
+
+### Counting follow-ups
+
+A note counts when the agent receives its entry. An ID in a link or hint
+can lead to a later `get`. Missing status can also trigger a `get`. Source
+lookups include line numbers nested under files and graph edges. The agent
+skips an excerpt only when an earlier read covers the requested window.
+
+The [previous precision report](results-precision.json) used the harness
+at `5741979`. That version and earlier scripted runs counted referenced IDs
+as delivered notes and missed some nested locations. Their costs describe
+the calls they actually made. Use the table above to compare builds under
+the corrected policy.
 
 ## Small fix trial
 
@@ -36,12 +52,16 @@ corrected a single deliberately changed operator. The original source
 and Lune assertions independently checked each fix. All six succeeded
 on their first patch attempt.
 
-| Task | Model | Local calls | With brief | Local tokens | With brief |
-| --- | --- | ---: | ---: | ---: | ---: |
-| A | Claude Opus 5.5 | 4 | 3 | 314 | 465 |
-| B | GPT-6.3 Astra | 2 | 3 | 458 | 466 |
-| C | Gemini 4 Neon | 3 | 3 | 910 | 1,062 |
-| Total | | 9 | 9 | 1,682 | 1,993 |
+| Task | Model | Calls | Tool tokens | Elapsed seconds |
+| --- | --- | ---: | ---: | ---: |
+| A | Claude Opus 5.5 | 4 / 3 | 314 / 465 | 40.1 / 19.0 |
+| B | GPT-6.3 Astra | 2 / 3 | 458 / 466 | 10.7 / 16.5 |
+| C | Gemini 4 Neon | 3 / 3 | 910 / 1,062 | 61.9 / 23.5 |
+| Total | | 9 / 9 | 1,682 / 1,993 | |
+
+Each cell lists local lookup first and the memory-assisted run second.
+Time runs from the first command through the successful patch check.
+Machine load varied, so the timings cannot establish a speed advantage.
 
 For these small edits, starting with a brief cost 18.5% more tool tokens.
 The measurement covers the normalized command lines and output of all
@@ -69,7 +89,7 @@ all three unrelated-query controls, up from one.
 The [per-call counts](results-retrieval.json) cover command inputs and
 outputs, retries, source excerpts and local reads. Every run retrieved
 all 32 required facts. Nine tasks in each run still needed local lookup.
-The 0.3.0 control surfaced 19 memories across the three unrelated queries
+The 0.3.0 control counted 19 IDs across the three unrelated queries
 and passed one. The updated brief surfaced none on those queries.
 
 These are single runs on the synthetic `context-1` game with a 900-unit
@@ -150,9 +170,9 @@ These are averages of per-task scores against the fixture's relevant IDs.
 **Both workflows passed just 1 of 3 negative probes.** A probe fails if a
 specific unrelated fact appears in the first memory response. N01 passed.
 N02 surfaced `HoldDuration 0` and N03 surfaced `LogOnboardingFunnelStepEvent`.
-Across the three probes, `context` surfaced 19 memories and `brief` surfaced
-four in each run. These controls are scored separately from the ten tasks.
-Verify weak matches before acting on them.
+Across the three probes, the historical harness counted 19 IDs for
+`context` and four for `brief` in each run. These controls are scored separately
+from the ten tasks. Verify weak matches before acting on them.
 
 ### Measurement and limits
 
@@ -198,19 +218,21 @@ The earlier trials used a 900-unit budget unless specified.
 Nine tasks needed local lookups in each workflow.
 All three complete workflows retrieved 20/20 memory, 3/3 status and 9/9
 code facts. The 600-unit trial missed two memory facts, on T05 and T10.
-All workflows passed only one of three unrelated-query controls. The default
-brief showed four memories on the controls and the baseline showed 19.
+All workflows passed only one of three unrelated-query controls. The earlier
+harness counted four IDs for the brief and 19 for the baseline.
 
 ## Reproduce
 
 Set `OLD` to the 0.3.0 executable and `NEW` to the development build under
-test. The first two commands reproduce both lookup policies. The third is the
-earlier 600-unit experiment. The optional tokenizer needs `tiktoken` and
-may download its encoding on first use.
+test. Use the first two commands for the current policies. To compare the
+previous build, set `NEW` to a build of `96a9e88` and rerun the first command
+with a separate output file. The third command probes a tighter budget.
+The optional tokenizer needs `tiktoken` and may download its encoding on
+first use.
 
 ```sh
-python benchmarks/context/context_bench.py --baseline "$OLD" --candidate "$NEW" --tiktoken --max-source 0 --json lookup.json
-python benchmarks/context/context_bench.py --baseline "$OLD" --candidate "$NEW" --tiktoken --max-source 3 --json excerpts.json
+python benchmarks/context/context_bench.py --baseline "$OLD" --candidate "$NEW" --tiktoken --repeat 3 --max-source 0 --json lookup.json
+python benchmarks/context/context_bench.py --baseline "$OLD" --candidate "$NEW" --tiktoken --repeat 3 --max-source 3 --json excerpts.json
 python benchmarks/context/context_bench.py --baseline "$OLD" --candidate "$NEW" --tiktoken --budget 600 --max-source 1 --source-limit 4 --json small.json
 ```
 

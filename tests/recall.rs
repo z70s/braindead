@@ -50,6 +50,82 @@ impl Workspace {
             .unwrap()
             .clone()
     }
+
+    fn assert_no_matches(&self, query: &str) {
+        for (command, section) in [("search", "results"), ("brief", "memories")] {
+            let reply = self.run(&[command, "--query", query]);
+            assert_eq!(reply[section], json!([]), "{command} {query} {reply}");
+        }
+    }
+}
+
+#[test]
+fn filler_only_question_does_not_match_generic_game_words() {
+    let ws = Workspace::new();
+    ws.add(
+        "Game camera",
+        "Zooms out when players enter the arena in the game.",
+        "project",
+    );
+    ws.assert_no_matches("What happens when players are not in the game?");
+}
+
+#[test]
+fn unrelated_queries_do_not_match_network_ownership_or_pathfinding() {
+    let ws = Workspace::new();
+    ws.add(
+        "Transfer boat assembly network ownership to the seated driver",
+        "Call SetNetworkOwner when entering VehicleSeat.",
+        "project",
+    );
+    ws.add(
+        "Recompute PathfindingService route on blocked door",
+        "Discard stale waypoints on Blocked.",
+        "project",
+    );
+    for query in [
+        "Equip leather boots armor stats",
+        "Configure profile autosave interval",
+        "Laufzeitfehler in der Konsole analysieren",
+    ] {
+        ws.assert_no_matches(query);
+    }
+}
+
+#[test]
+fn project_brief_checks_matches_beyond_the_text_preview() {
+    let ws = Workspace::new();
+    let query = "aurora mountain horizon";
+    let brief = || ws.run(&["brief", "--query", query, "--scope", "project"]);
+    let text = "Visible on clear winter nights. ".repeat(24);
+    ws.add("Aurora", &text, "project");
+    ws.add("Aurora mountain horizon", "Personal view.", "private");
+    assert_eq!(brief()["memories"], json!([]));
+
+    let id = ws.add("Aurora", &format!("{text}Above the horizon."), "project");
+    let reply = brief();
+    assert_eq!(reply["memories"].as_array().unwrap().len(), 1, "{reply}");
+    assert_eq!(reply["memories"][0]["id"], id);
+    assert_eq!(reply["memories"][0]["truncated"], true);
+}
+
+#[test]
+fn brief_filters_weak_candidates_before_the_limit() {
+    let ws = Workspace::new();
+    let id = ws.add("Set up a countdown", "Use GetServerTimeNow.", "project");
+    // These body-only matches rank higher in search but fail the brief's
+    // independent evidence check. They used to consume all 16 slots.
+    for n in 0..17 {
+        ws.add(
+            &format!("Preset {n}"),
+            &format!("Configure alpha and beta parameters for variant {n}."),
+            "project",
+        );
+    }
+    let query = "alpha beta gamma Rundenzeit";
+    assert!(!ws.search(query).iter().any(|note| note["id"] == id));
+    let brief = ws.run(&["brief", "--query", query]);
+    assert_eq!(brief["memories"][0]["id"], id, "{brief}");
 }
 
 #[test]

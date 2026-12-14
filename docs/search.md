@@ -27,11 +27,11 @@ With a query, each JSON result has a `score` and a short list of `match_reasons`
 | Often paired | Repeated local associations can retrieve a note without a direct match. These results rank below literal matches. |
 | Feedback | Each net helpful vote adds four points, each net unhelpful vote subtracts four. The total adjustment is capped at twelve points in either direction. A vote alone cannot make an unrelated note match. |
 
-Search ignores case. It keeps whole identifiers and splits words such as `ShopReceiptHandler` and `UIScale`. This lets `receipt` find the handler while avoiding accidental hits such as `shop` inside `workshop`. Common words are ignored when the query includes more specific terms. Ties in search favor recent edits.
+Search ignores case. It keeps whole identifiers and splits words such as `ShopReceiptHandler` and `UIScale`. This lets `receipt` find the handler while avoiding accidental hits such as `shop` inside `workshop`. A single common word remains searchable. A multi-word question made entirely of common words returns no search results. Ties in search favor recent edits.
 
 Try `CollectionService`, `collection service` or `Markierungen`. The concept dictionary recognizes known API phrases in queries and notes. A single recognized identifier stays intact in the query, so `ReserveServer` does not retrieve every note mentioning a server. German spelling variants such as `Tür` and `Tuer` resolve to the same concept. Common verb forms such as `speichert` and `retried` resolve to known dictionary entries. Compounds such as `Spielerkollisionsgruppen` can have up to three recognized parts. Use a tag for invented terms or longer compounds.
 
-For longer queries, `brief` usually requires several matching words before it spends space on a note. A direct file link, a named API or a specific translated concept in the title or tags can be enough on its own. If an expected note is missing, try `search` and read its `match_reasons`. A playtest note in a brief appears under `tests`.
+For longer queries, `brief` checks the full note, including its kind, before it limits the list of candidates. It usually requires several matching words. The returned text may still be shortened to fit the budget. A direct file link, a named API or a specific translated concept in the title or tags can be enough on its own. If an expected note is missing, try `search` and read its `match_reasons`. A playtest note in a brief appears under `tests`.
 
 ## How local associations work
 

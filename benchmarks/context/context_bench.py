@@ -35,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
 TIMEOUT_S = 60
 ID_RE = re.compile(r"\b[a-z]-[0-9a-f]{16}\b")
+TEXT_HEADER = re.compile(r"\[[a-z]+/[a-z]+\]\s+(" + ID_RE.pattern + r")\s*$")
 PATH_LINE_RE = re.compile(r"(src/[A-Za-z0-9_./-]+?\.luau?)(?::(\d+))?\b")
 ESTIMATOR = "ceil(utf8_bytes/3)"
 
@@ -307,6 +308,17 @@ def json_dicts(value, acc):
     return acc
 
 
+def memory_entries(value):
+    """Yield a get response or direct result rows, never nested links or hints."""
+    if not isinstance(value, dict):
+        return
+    if "id" in value:
+        yield value
+    for key, rows in value.items():
+        if key in ("results", "memories", "tests") and isinstance(rows, list):
+            yield from (row for row in rows if isinstance(row, dict))
+
+
 def parse_json(text: str):
     try:
         return json.loads(text)
@@ -386,8 +398,8 @@ class Agent:
                 continue
             if s["json"] is not None:
                 # Only status-like fields count, never the memory text itself.
-                for d in json_dicts(s["json"], []):
-                    if nid not in (d.get("id"), d.get("memory_id"), d.get("memory")):
+                for d in memory_entries(s["json"]):
+                    if d.get("id") != nid:
                         continue
                     for k, v in d.items():
                         if not any(w in k.lower() for w in ("status", "stale", "state")):
@@ -398,7 +410,9 @@ class Agent:
                             return True
             else:
                 for block in re.split(r"\n\s*\n", s["text"]):
-                    if nid in block and pat.search(block):
+                    lines = block.strip().splitlines()
+                    header = TEXT_HEADER.search(lines[0]) if lines else None
+                    if header and header[1] == nid and pat.search(block):
                         return True
         return False
 
@@ -417,13 +431,19 @@ class Agent:
         return [f for f in task["facts"] if not sat[f["id"]] and f["origin"] in origins]
 
     def surfaced_ids(self):
-        found = []
+        """Only delivered entries count. A link or a next-call hint is not an entry."""
+        found = {}
         for s in self.seen:
-            if s["memory"]:
-                for m in ID_RE.findall(s["text"]):
-                    if m in self.key_of and m not in found:
-                        found.append(m)
-        return found
+            if not s["memory"]:
+                continue
+            if s["json"] is None:
+                ids = [m[1] for line in s["text"].splitlines() if (m := TEXT_HEADER.search(line))]
+            else:
+                ids = [d.get("id") for d in memory_entries(s["json"])]
+            for nid in ids:
+                if isinstance(nid, str) and nid in self.key_of:
+                    found[nid] = None
+        return list(found)
 
     def complete(self, nid) -> bool:
         return norm(self.notes[self.key_of[nid]]["text"]) in self.blob(memory_only=True)
@@ -440,21 +460,27 @@ class Agent:
 
     def brief_locations(self):
         """(path, line) pairs a candidate brief/source output named, in order."""
-        locs = []
+        locs = {}
+
+        def add(path, line):
+            if path in self.sources and type(line) is int and line > 0:
+                locs[path, line] = None
+
         for s in self.seen:
             if not s["memory"]:
                 continue
             if s["json"] is not None:
                 for d in json_dicts(s["json"], []):
-                    p = d.get("path") or d.get("file")
-                    line = d.get("line") or d.get("start_line")
-                    if isinstance(p, str) and p in self.sources and isinstance(line, int) and line > 0:
-                        if (p, line) not in locs:
-                            locs.append((p, line))
+                    p = d.get("path") or d.get("file") or d.get("from")
+                    add(p, d.get("line") or d.get("start_line"))
+                    for field in ("symbols", "remotes", "requires"):
+                        for item in d.get(field, []):
+                            if isinstance(item, dict):
+                                add(p, item.get("line"))
             for p, line in PATH_LINE_RE.findall(s["text"]):
-                if p in self.sources and line and (p, int(line)) not in locs:
-                    locs.append((p, int(line)))
-        return locs
+                if line:
+                    add(p, int(line))
+        return list(locs)
 
     # -- policy
     def memory_lookup(self, query):
@@ -471,26 +497,39 @@ class Agent:
 
     def fetch_full(self, task, cap):
         got = 0
-        while got < cap and self.missing(task, ("memory", "status")):
-            todo = [i for i in self.surfaced_ids()
-                    if not self.complete(i) and i not in self.fetched]
+        while got < cap and (missing := self.missing(task, ("memory", "status"))):
+            need_status = {self.ids[f["note"]] for f in missing if f["origin"] == "status"}
+            # Linked IDs and hints are valid candidates for get. Count them as
+            # surfaced only after the agent has actually received their entry.
+            ids = dict.fromkeys(i for s in self.seen if s["memory"]
+                                for i in ID_RE.findall(s["text"]) if i in self.key_of)
+            todo = [i for i in ids if i not in self.fetched
+                    and (i in need_status or not self.complete(i))]
             if not todo:
                 return
             self.fetched.add(todo[0])
             self.cli_call("get", ["get", "--id", todo[0]], True)
             got += 1
 
-    def covered(self, rel, line):
-        return any(r == rel and a <= line <= b for r, a, b in self.windows)
+    def covered(self, rel, start, size):
+        end = start + size - 1
+        for r, a, b in sorted(self.windows):
+            if r == rel and a <= start <= b:
+                start = b + 1
+        return start > end
 
     def code_phase(self, task):
         o = self.opts
         if self.tool == "candidate":
-            for rel, line in self.brief_locations()[:o.max_source]:
+            requested = 0
+            for rel, line in self.brief_locations():
+                if requested >= o.max_source:
+                    break
                 if not self.missing(task, ("code",)):
                     return
-                if self.covered(rel, line):
+                if self.covered(rel, line, o.source_limit):
                     continue
+                requested += 1
                 code, excerpt = self.cli_call("source", ["source", "--path", rel, "--line", str(line),
                                                    "--limit", str(o.source_limit)], True)
                 if code == 0:
@@ -509,7 +548,7 @@ class Agent:
             for rel, line in (hits[i] for i in order):
                 if reads >= o.max_reads or not self.missing(task, ("code",)):
                     break
-                if self.covered(rel, line):
+                if self.covered(rel, max(1, line - o.read_before), o.read_lines):
                     continue
                 self.windows.append(self.local_read(rel, line))
                 reads += 1
@@ -540,7 +579,8 @@ class Agent:
                "used_local_fallback": any(c["kind"] in ("grep", "read") for c in self.calls)}
         row["total_tokens"] = row["in_tokens"] + row["out_tokens"] + row["overhead_tokens"]
         if _ENC:
-            row["tiktoken_total"] = sum(c["in_tiktoken"] + c["out_tiktoken"] for c in self.calls)
+            row["tiktoken_total"] = sum(c["in_tiktoken"] + c["out_tiktoken"] + c["overhead_tokens"]
+                                        for c in self.calls)
         if task["kind"] == "positive":
             row["resolved"] = not row["missing"]
             row["precision"] = len(row["surfaced_relevant"]) / len(surfaced) if surfaced else 0.0
@@ -590,6 +630,7 @@ def summarize(rows):
     neg = [r for r in rows if r["kind"] == "negative"]
     solved = [r for r in pos if r["resolved"]]
     total_pos = sum(r["total_tokens"] for r in pos)
+    recalls = [r["recall"] for r in pos if r["recall"] is not None]
     s = {
         "positive_tasks": len(pos), "resolved": len(solved),
         "unresolved_ids": [r["id"] for r in pos if not r["resolved"]],
@@ -602,7 +643,7 @@ def summarize(rows):
         "failed_calls": sum(r["failed_calls"] for r in pos),
         "local_fallback_tasks": sum(1 for r in pos if r["used_local_fallback"]),
         "mean_precision": round(sum(r["precision"] for r in pos) / len(pos), 3) if pos else None,
-        "mean_recall": round(sum(r["recall"] for r in pos) / len(pos), 3) if pos else None,
+        "mean_recall": round(sum(recalls) / len(recalls), 3) if recalls else None,
         **({"brief_over_budget_cl100k": sum(r["brief_over_budget_cl100k"] for r in rows)} if _ENC else {}),
         "brief_over_budget": sum(r["brief_over_budget"] for r in rows),
         "negatives": {"n": len(neg), "passed": sum(1 for r in neg if r["resolved"]),
@@ -617,11 +658,18 @@ def summarize(rows):
     }
     if _ENC:
         s["tiktoken_all_positive"] = sum(r["tiktoken_total"] for r in pos)
+        s["tiktoken_resolved_only"] = sum(r["tiktoken_total"] for r in solved)
+        s["tiktoken_per_resolved_task"] = (
+            round(s["tiktoken_all_positive"] / len(solved), 1) if solved else None)
+        s["negatives"]["tiktoken"] = sum(r["tiktoken_total"] for r in neg)
     return s
 
 
 def fingerprint(rows):
-    return [(r["id"], r["resolved"], r["total_tokens"], [c["kind"] for c in r["calls"]]) for r in rows]
+    return [(r["id"], r["resolved"], r["total_tokens"], r.get("tiktoken_total"),
+             r.get("surfaced"), r.get("missing"),
+             [(c["kind"], c.get("exit"), ID_RE.sub("ID", c.get("command", "")))
+              for c in r["calls"]]) for r in rows]
 
 
 def print_report(meta, summaries, rows):
@@ -738,9 +786,11 @@ def main(argv=None) -> int:
             rows[label], statuses = runs[0]
             meta[label] = {"path": path.name, "sha256": file_sha256(path),
                            "version": executable_version(path), "setup_status": statuses}
-            fps = [fingerprint(r) for r, _ in runs]
+            fps = [(fingerprint(r), status) for r, status in runs]
             determinism[label] = {"runs": opts.repeat,
                                   "identical": all(f == fps[0] for f in fps)}
+            if opts.repeat > 1:
+                determinism[label]["summaries"] = [summarize(r) for r, _ in runs]
             summaries[label] = summarize(rows[label])
         meta["determinism"] = determinism
     except BenchError as exc:
@@ -750,7 +800,9 @@ def main(argv=None) -> int:
     with contextlib.redirect_stdout(sys.stderr if to_stdout else sys.stdout):
         print_report(meta, summaries, rows)
         if opts.repeat > 1:
-            print(f"repeatability: {determinism}")
+            print(f"repeatability ({opts.repeat} runs): " + "  ".join(
+                f"{label}={'identical' if result['identical'] else 'different'}"
+                for label, result in determinism.items()))
     report = {"meta": meta, "summary": summaries, "tasks": rows}
     text = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
     if to_stdout:

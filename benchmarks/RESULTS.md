@@ -2,16 +2,16 @@
 
 ## Precision build versus 96a9e88
 
-On the fresh bilingual set, `brief` surfaced two stray notes across eight
-unrelated queries, down from five. It found the expected note in 23 of
+On the independent bilingual set, `brief` surfaced one stray note across
+eight unrelated queries, down from five. It found the expected note in 23 of
 24 positive cases on both builds. One German question still missed.
 The broader `search` returned a correct first result for every positive
-question but surfaced 24 stray notes across six negative probes.
+question but surfaced 20 stray notes across six negative probes.
 
 | Set and command | Previous top 1 | Updated top 1 | Previous negatives with hits | Updated negatives with hits |
 | --- | ---: | ---: | ---: | ---: |
-| Fresh blind-2 · `search` | 24/24 | 24/24 | 6/8 | 6/8 |
-| Fresh blind-2 · `brief` | 22/24 | 22/24 | 3/8 | 2/8 |
+| Blind-2 · `search` | 24/24 | 24/24 | 6/8 | 6/8 |
+| Blind-2 · `brief` | 22/24 | 22/24 | 3/8 | 1/8 |
 | Transfer-1 · `search` | 19/20 | 19/20 | 4/6 | 4/6 |
 | Transfer-1 · `brief` | 18/20 | 19/20 | 0/6 | 0/6 |
 | Published holdout · `search` | 16/24 | 16/24 | 0/6 | 0/6 |
@@ -21,9 +21,10 @@ Both builds found all 20 expected notes on transfer-1. The first-position
 gain for `brief` came from the German questions. On the older published
 holdout, only four of eight German queries ranked the expected note
 first. These small sets vary in difficulty. [Run each set](README.md)
-with the Windows debug builds identified in the candidate fields of the
-[previous](context/results-retrieval.json) and
-[updated](context/results-precision.json) reports.
+with the Windows debug builds identified as `96a9e88 brief` and
+`source brief` in the [measurement record](context/results-accounted.json).
+The initial comparison with `5741979` used blind-2 before we saw its
+results. This follow-up uses the same questions as a regression test.
 
 ## Unreleased retrieval build
 

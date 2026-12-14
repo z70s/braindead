@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 // One concept per line. An API can contribute both a broad category and a
 // specific signal, such as persistence plus a request budget.
 const VOCABULARY: &str = "
-persistence persist persistenz datastore datastores datastoreservice getdatastore updateasync setasync getasync profilestore profileservice save saving saved progress saves spielstand spielstände fortschritt spielerfortschritt spielerdaten speichern gespeichert speicherung datenverlust dataloss savegame savegames speicherstand datenspeicher sichern gesichert
+persistence persist persistenz datastore datastores datastoreservice getdatastore updateasync setasync getasync profilestore profileservice save saving saved autosave progress saves spielstand spielstände fortschritt spielerfortschritt spielerdaten speichern gespeichert speicherung datenverlust dataloss savegame savegames speicherstand datenspeicher sichern gesichert
 throttle throttled throttling budget budgets requestbudget getrequestbudgetforrequesttype datastorerequesttype ratelimit queued queue quota drosseln drosselung gedrosselt anfragelimit kontingent warteschlange
 retry retries retrying backoff transient wiederholen wiederholung versuch erneut
 sessionlock lock locking ownership profileservice profilestore loadprofileasync sitzung sperren sperre
@@ -73,7 +73,7 @@ gravity falling freefall freefalling schwerkraft gravitation fallgeschwindigkeit
 weld welds welding welded weldconstraint rigidconstraint schweißen verschweißen verschweißt schweißverbindung
 raycast raycasting raycasts raycastparams raycastresult findpartonray lineofsight sichtlinie sichtkontakt strahl strahlen
 ownership networkownership setnetworkowner getnetworkowner setnetworkownershipauto vehicle vehicles vehicleseat netzwerkbesitz besitzer fahrzeug
-driving drive driver vehicleseat steer steering throttlefloat steerfloat vehicle car boat fahren fahrer lenken lenkung fahrzeug auto boot
+driving drive driver vehicleseat steer steering throttlefloat steerfloat vehicle car boat fahren fahrer lenken lenkung fahrzeug automobil
 tags tag tagged tagging gettagged addtag removetag hastag collectionservice getinstanceaddedsignal getinstanceremovedsignal markierung markieren markiert kennzeichnen
 attributes attribute setattribute getattribute getattributes attributechanged getattributechangedsignal attribut attributänderung attributwert
 interaction interact interacting trigger triggered proximityprompt proximitypromptservice clickdetector interaktion interagieren auslösen annäherung
@@ -283,6 +283,10 @@ fn expand(word: &str, out: &mut Found) {
         return;
     }
     let word = fold(word);
+    // Laufzeit denotes runtime, not the movement verb laufen.
+    if word.starts_with("laufzeit") {
+        return;
+    }
     if let Some(found) = lookup(&word) {
         add(out, found);
         return;
@@ -405,7 +409,9 @@ impl Query {
         }
         let meanings = concepts(&tokens, &phrase);
         let mut terms: BTreeSet<_> = tokens.into_iter().collect();
-        if terms.iter().any(|t| !stop(t)) {
+        // Keep single names searchable, but never turn an entire question
+        // made of filler words back into literal matches.
+        if phrase.len() > 1 || terms.iter().any(|t| !stop(t)) {
             terms.retain(|t| !stop(t));
         }
         Self {
@@ -723,7 +729,7 @@ fn score<'q>(entry: &Entry, query: &'q Query, related: &[String]) -> Match<'q> {
 }
 
 pub fn recall(store: &Store, command: &str, args: &Args) -> Result<Value> {
-    recall_with_focus(store, command, args, None)
+    recall_with_focus(store, command, args, None, |_| true)
 }
 
 /// A brief's indexed path is an independent match, even if its query never
@@ -733,6 +739,7 @@ pub(crate) fn recall_with_focus(
     command: &str,
     args: &Args,
     focus: Option<&str>,
+    accept: impl Fn(&Entry) -> bool,
 ) -> Result<Value> {
     let direct = |e: &Entry| focus.is_some() && e.path.as_deref() == focus;
     let context = command == "context";
@@ -742,7 +749,7 @@ pub(crate) fn recall_with_focus(
     ensure!(raw.len() <= 1024, "Query too long");
     let query = Query::new(raw);
     ensure!(
-        command != "search" || !query.terms.is_empty(),
+        command != "search" || !query.phrase.is_empty(),
         "Supply a search term"
     );
     let (mut entries, warnings) = store.all(args.scope.as_deref())?;
@@ -835,6 +842,9 @@ pub(crate) fn recall_with_focus(
     }
     let results: Vec<_> = ranked
         .iter()
+        // The brief checks complete entries before the candidate cutoff.
+        // Only accepted notes need a file status or a serialized view.
+        .filter(|(_, e, _)| direct(e) || accept(e))
         .skip(args.offset.unwrap_or_default())
         .take(limit)
         .map(|((points, _), e, reasons)| {

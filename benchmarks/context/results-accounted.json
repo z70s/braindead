@@ -1,0 +1,123 @@
+{
+  "schema": 1,
+  "fixture": "context-1",
+  "fixture_sha256": "9e60f24788c6ee9dbc1a616ba5ba17cfe6979017e6223d7de855e076ba6c175b",
+  "harness_sha256": "5c1d4474f76b2f3231fcc6b8a8adad1bd0f210a8ac3baafe5c87a400b05f2b49",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.13.17",
+  "tokenizer": "cl100k_base",
+  "policy": {"budget": 900, "limit": 5, "baseline_format": "text", "source_limit": 12, "read_lines": 30, "read_before": 5, "grep_lines": 20, "max_get": 3, "max_get_retry": 2, "max_reads": 3, "call_overhead": 0, "repeat": 3},
+  "call_columns": ["kind", "exit", "input_cl100k", "output_cl100k"],
+  "runs": [
+    {
+      "build": "96a9e88 brief",
+      "exe_sha256": "81fb76ee6d350e7ac6acdbf5c46bccbf1082b3cce0a639c0cf47673a2d4b2d28",
+      "max_source": 0,
+      "positive": {"positive_tasks": 10, "resolved": 10, "calls": 22, "failed_calls": 0, "tokens_all_positive": 7332, "local_fallback_tasks": 9, "mean_precision": 0.808, "mean_recall": 1.0, "facts_by_origin": {"memory": {"shown": 20, "required": 20}, "status": {"shown": 3, "required": 3}, "code": {"shown": 9, "required": 9}}, "brief_over_budget": 0, "brief_over_budget_cl100k": 0, "cl100k_totals": [5537, 5551, 5545], "median_cl100k_per_solved": 554.5},
+      "controls": {"n": 3, "passed": 3, "forbidden_surfaced_ids": [], "memories_surfaced": 0, "cl100k_totals": [151, 151, 151]},
+      "first_run": [
+        {"id": "T01", "resolved": true, "shown": 3, "calls": [["brief", 0, 18, 501], ["grep", 0, 9, 22], ["read", 0, 19, 111], ["grep", 0, 10, 59]], "relevant_shown": 2, "facts_shown": 4},
+        {"id": "T02", "resolved": true, "shown": 2, "calls": [["brief", 0, 23, 349], ["grep", 0, 10, 59]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T03", "resolved": true, "shown": 2, "calls": [["brief", 0, 18, 324], ["grep", 0, 10, 68]], "relevant_shown": 2, "facts_shown": 4},
+        {"id": "T04", "resolved": true, "shown": 4, "calls": [["brief", 0, 22, 545], ["grep", 0, 11, 39]], "relevant_shown": 1, "facts_shown": 3},
+        {"id": "T05", "resolved": true, "shown": 3, "calls": [["brief", 0, 17, 575], ["grep", 0, 10, 52], ["read", 0, 19, 335]], "relevant_shown": 3, "facts_shown": 4},
+        {"id": "T06", "resolved": true, "shown": 2, "calls": [["brief", 0, 20, 248], ["grep", 0, 11, 138]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T07", "resolved": true, "shown": 1, "calls": [["brief", 0, 19, 278], ["grep", 0, 10, 60]], "relevant_shown": 1, "facts_shown": 3},
+        {"id": "T08", "resolved": true, "shown": 3, "calls": [["brief", 0, 24, 471], ["grep", 0, 12, 27]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T09", "resolved": true, "shown": 2, "calls": [["brief", 0, 18, 335], ["grep", 0, 12, 48]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T10", "resolved": true, "shown": 4, "calls": [["brief", 0, 19, 552]], "relevant_shown": 2, "facts_shown": 2},
+        {"id": "N01", "resolved": true, "shown": 0, "calls": [["brief", 0, 18, 31]]},
+        {"id": "N02", "resolved": true, "shown": 0, "calls": [["brief", 0, 20, 31]]},
+        {"id": "N03", "resolved": true, "shown": 0, "calls": [["brief", 0, 20, 31]]}
+      ]
+    },
+    {
+      "build": "0.3.0 context",
+      "exe_sha256": "2d7100b5fa50bf40d047db09c7424c1d1b002f5e70a3ea3019c3f571c602401e",
+      "max_source": 0,
+      "positive": {"positive_tasks": 10, "resolved": 10, "calls": 26, "failed_calls": 0, "tokens_all_positive": 9641, "local_fallback_tasks": 9, "mean_precision": 0.365, "mean_recall": 1.0, "facts_by_origin": {"memory": {"shown": 20, "required": 20}, "status": {"shown": 3, "required": 3}, "code": {"shown": 9, "required": 9}}, "brief_over_budget": 0, "brief_over_budget_cl100k": 0, "cl100k_totals": [7636, 7617, 7600], "median_cl100k_per_solved": 761.7},
+      "controls": {"n": 3, "passed": 1, "forbidden_surfaced_ids": ["N02", "N03"], "memories_surfaced": 15, "cl100k_totals": [1417, 1411, 1407]},
+      "first_run": [
+        {"id": "T01", "resolved": true, "shown": 5, "calls": [["context", 0, 16, 478], ["get", 0, 16, 242], ["grep", 0, 9, 22], ["read", 0, 19, 111], ["grep", 0, 10, 59]], "relevant_shown": 2, "facts_shown": 4},
+        {"id": "T02", "resolved": true, "shown": 5, "calls": [["context", 0, 21, 544], ["grep", 0, 10, 59]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T03", "resolved": true, "shown": 5, "calls": [["context", 0, 16, 526], ["get", 0, 18, 228], ["grep", 0, 10, 68]], "relevant_shown": 2, "facts_shown": 4},
+        {"id": "T04", "resolved": true, "shown": 5, "calls": [["context", 0, 20, 548], ["grep", 0, 11, 39]], "relevant_shown": 1, "facts_shown": 3},
+        {"id": "T05", "resolved": true, "shown": 5, "calls": [["context", 0, 15, 531], ["grep", 0, 10, 52], ["read", 0, 19, 335]], "relevant_shown": 3, "facts_shown": 4},
+        {"id": "T06", "resolved": true, "shown": 8, "calls": [["context", 0, 18, 474], ["get", 0, 17, 150], ["search", 0, 16, 431], ["grep", 0, 11, 138]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T07", "resolved": true, "shown": 5, "calls": [["context", 0, 17, 565], ["grep", 0, 10, 60]], "relevant_shown": 1, "facts_shown": 3},
+        {"id": "T08", "resolved": true, "shown": 5, "calls": [["context", 0, 22, 538], ["grep", 0, 12, 27]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T09", "resolved": true, "shown": 5, "calls": [["context", 0, 16, 470], ["grep", 0, 12, 48]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T10", "resolved": true, "shown": 5, "calls": [["context", 0, 17, 505]], "relevant_shown": 2, "facts_shown": 2},
+        {"id": "N01", "resolved": true, "shown": 5, "calls": [["context", 0, 16, 421]]},
+        {"id": "N02", "resolved": false, "shown": 5, "calls": [["context", 0, 18, 534]]},
+        {"id": "N03", "resolved": false, "shown": 5, "calls": [["context", 0, 18, 410]]}
+      ]
+    },
+    {
+      "build": "source brief",
+      "exe_sha256": "ca7732a8d75d6970aede7df496298e39727ecfac6f4683037e676017df6afc88",
+      "max_source": 0,
+      "positive": {"positive_tasks": 10, "resolved": 10, "calls": 22, "failed_calls": 0, "tokens_all_positive": 6487, "local_fallback_tasks": 9, "mean_precision": 0.9, "mean_recall": 1.0, "facts_by_origin": {"memory": {"shown": 20, "required": 20}, "status": {"shown": 3, "required": 3}, "code": {"shown": 9, "required": 9}}, "brief_over_budget": 0, "brief_over_budget_cl100k": 0, "cl100k_totals": [4950, 4952, 4943], "median_cl100k_per_solved": 495.0},
+      "controls": {"n": 3, "passed": 3, "forbidden_surfaced_ids": [], "memories_surfaced": 0, "cl100k_totals": [151, 151, 151]},
+      "first_run": [
+        {"id": "T01", "resolved": true, "shown": 2, "calls": [["brief", 0, 18, 337], ["grep", 0, 9, 22], ["read", 0, 19, 111], ["grep", 0, 10, 59]], "relevant_shown": 2, "facts_shown": 4},
+        {"id": "T02", "resolved": true, "shown": 2, "calls": [["brief", 0, 23, 351], ["grep", 0, 10, 59]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T03", "resolved": true, "shown": 2, "calls": [["brief", 0, 18, 328], ["grep", 0, 10, 68]], "relevant_shown": 2, "facts_shown": 4},
+        {"id": "T04", "resolved": true, "shown": 2, "calls": [["brief", 0, 22, 323], ["grep", 0, 11, 39]], "relevant_shown": 1, "facts_shown": 3},
+        {"id": "T05", "resolved": true, "shown": 3, "calls": [["brief", 0, 17, 576], ["grep", 0, 10, 52], ["read", 0, 19, 335]], "relevant_shown": 3, "facts_shown": 4},
+        {"id": "T06", "resolved": true, "shown": 2, "calls": [["brief", 0, 20, 213], ["grep", 0, 11, 138]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T07", "resolved": true, "shown": 1, "calls": [["brief", 0, 19, 172], ["grep", 0, 10, 60]], "relevant_shown": 1, "facts_shown": 3},
+        {"id": "T08", "resolved": true, "shown": 4, "calls": [["brief", 0, 24, 578], ["grep", 0, 12, 27]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T09", "resolved": true, "shown": 2, "calls": [["brief", 0, 18, 339], ["grep", 0, 12, 48]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T10", "resolved": true, "shown": 2, "calls": [["brief", 0, 19, 374]], "relevant_shown": 2, "facts_shown": 2},
+        {"id": "N01", "resolved": true, "shown": 0, "calls": [["brief", 0, 18, 31]]},
+        {"id": "N02", "resolved": true, "shown": 0, "calls": [["brief", 0, 20, 31]]},
+        {"id": "N03", "resolved": true, "shown": 0, "calls": [["brief", 0, 20, 31]]}
+      ]
+    },
+    {
+      "build": "0.3.0 context",
+      "exe_sha256": "2d7100b5fa50bf40d047db09c7424c1d1b002f5e70a3ea3019c3f571c602401e",
+      "max_source": 3,
+      "positive": {"positive_tasks": 10, "resolved": 10, "calls": 26, "failed_calls": 0, "tokens_all_positive": 9641, "local_fallback_tasks": 9, "mean_precision": 0.365, "mean_recall": 1.0, "facts_by_origin": {"memory": {"shown": 20, "required": 20}, "status": {"shown": 3, "required": 3}, "code": {"shown": 9, "required": 9}}, "brief_over_budget": 0, "brief_over_budget_cl100k": 0, "cl100k_totals": [7542, 7616, 7655], "median_cl100k_per_solved": 761.6},
+      "controls": {"n": 3, "passed": 1, "forbidden_surfaced_ids": ["N02", "N03"], "memories_surfaced": 15, "cl100k_totals": [1385, 1405, 1398]},
+      "first_run": [
+        {"id": "T01", "resolved": true, "shown": 5, "calls": [["context", 0, 16, 469], ["get", 0, 18, 241], ["grep", 0, 9, 22], ["read", 0, 19, 111], ["grep", 0, 10, 59]], "relevant_shown": 2, "facts_shown": 4},
+        {"id": "T02", "resolved": true, "shown": 5, "calls": [["context", 0, 21, 536], ["grep", 0, 10, 59]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T03", "resolved": true, "shown": 5, "calls": [["context", 0, 16, 517], ["get", 0, 18, 225], ["grep", 0, 10, 68]], "relevant_shown": 2, "facts_shown": 4},
+        {"id": "T04", "resolved": true, "shown": 5, "calls": [["context", 0, 20, 538], ["grep", 0, 11, 39]], "relevant_shown": 1, "facts_shown": 3},
+        {"id": "T05", "resolved": true, "shown": 5, "calls": [["context", 0, 15, 523], ["grep", 0, 10, 52], ["read", 0, 19, 335]], "relevant_shown": 3, "facts_shown": 4},
+        {"id": "T06", "resolved": true, "shown": 8, "calls": [["context", 0, 18, 467], ["get", 0, 18, 151], ["search", 0, 16, 425], ["grep", 0, 11, 138]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T07", "resolved": true, "shown": 5, "calls": [["context", 0, 17, 556], ["grep", 0, 10, 60]], "relevant_shown": 1, "facts_shown": 3},
+        {"id": "T08", "resolved": true, "shown": 5, "calls": [["context", 0, 22, 531], ["grep", 0, 12, 27]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T09", "resolved": true, "shown": 5, "calls": [["context", 0, 16, 458], ["grep", 0, 12, 48]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T10", "resolved": true, "shown": 5, "calls": [["context", 0, 17, 496]], "relevant_shown": 2, "facts_shown": 2},
+        {"id": "N01", "resolved": true, "shown": 5, "calls": [["context", 0, 16, 410]]},
+        {"id": "N02", "resolved": false, "shown": 5, "calls": [["context", 0, 18, 525]]},
+        {"id": "N03", "resolved": false, "shown": 5, "calls": [["context", 0, 18, 398]]}
+      ]
+    },
+    {
+      "build": "source brief",
+      "exe_sha256": "ca7732a8d75d6970aede7df496298e39727ecfac6f4683037e676017df6afc88",
+      "max_source": 3,
+      "positive": {"positive_tasks": 10, "resolved": 10, "calls": 38, "failed_calls": 0, "tokens_all_positive": 9417, "local_fallback_tasks": 7, "mean_precision": 0.9, "mean_recall": 1.0, "facts_by_origin": {"memory": {"shown": 20, "required": 20}, "status": {"shown": 3, "required": 3}, "code": {"shown": 9, "required": 9}}, "brief_over_budget": 0, "brief_over_budget_cl100k": 0, "cl100k_totals": [7334, 7330, 7337], "median_cl100k_per_solved": 733.4},
+      "controls": {"n": 3, "passed": 3, "forbidden_surfaced_ids": [], "memories_surfaced": 0, "cl100k_totals": [151, 151, 151]},
+      "first_run": [
+        {"id": "T01", "resolved": true, "shown": 2, "calls": [["brief", 0, 18, 342], ["source", 0, 25, 122], ["source", 0, 25, 119], ["grep", 0, 9, 22], ["read", 0, 19, 111], ["grep", 0, 10, 59]], "relevant_shown": 2, "facts_shown": 4},
+        {"id": "T02", "resolved": true, "shown": 2, "calls": [["brief", 0, 23, 353], ["source", 0, 24, 156], ["source", 0, 25, 126], ["grep", 0, 10, 59]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T03", "resolved": true, "shown": 2, "calls": [["brief", 0, 18, 324], ["source", 0, 23, 138], ["source", 0, 23, 116], ["source", 0, 23, 118], ["grep", 0, 10, 68]], "relevant_shown": 2, "facts_shown": 4},
+        {"id": "T04", "resolved": true, "shown": 2, "calls": [["brief", 0, 22, 325], ["source", 0, 23, 117], ["source", 0, 21, 102]], "relevant_shown": 1, "facts_shown": 3},
+        {"id": "T05", "resolved": true, "shown": 3, "calls": [["brief", 0, 17, 578], ["source", 0, 25, 105], ["source", 0, 25, 156], ["source", 0, 25, 149], ["grep", 0, 10, 52], ["read", 0, 19, 335]], "relevant_shown": 3, "facts_shown": 4},
+        {"id": "T06", "resolved": true, "shown": 2, "calls": [["brief", 0, 20, 213], ["grep", 0, 11, 138]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T07", "resolved": true, "shown": 1, "calls": [["brief", 0, 19, 167], ["source", 0, 26, 81], ["grep", 0, 10, 60]], "relevant_shown": 1, "facts_shown": 3},
+        {"id": "T08", "resolved": true, "shown": 4, "calls": [["brief", 0, 24, 584], ["source", 0, 25, 88], ["source", 0, 25, 126]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T09", "resolved": true, "shown": 2, "calls": [["brief", 0, 18, 337], ["source", 0, 25, 50], ["source", 0, 25, 106], ["source", 0, 25, 56], ["grep", 0, 12, 48]], "relevant_shown": 2, "facts_shown": 3},
+        {"id": "T10", "resolved": true, "shown": 2, "calls": [["brief", 0, 19, 372]], "relevant_shown": 2, "facts_shown": 2},
+        {"id": "N01", "resolved": true, "shown": 0, "calls": [["brief", 0, 18, 31]]},
+        {"id": "N02", "resolved": true, "shown": 0, "calls": [["brief", 0, 20, 31]]},
+        {"id": "N03", "resolved": true, "shown": 0, "calls": [["brief", 0, 20, 31]]}
+      ]
+    }
+  ]
+}

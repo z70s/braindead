@@ -142,6 +142,7 @@ struct Query {
     exact: String,
     words: Vec<Word>,
     has_identifier: bool,
+    question: bool,
 }
 
 struct Word {
@@ -161,26 +162,6 @@ impl Word {
         self.identifier
             && (self.signals.len() == 1 || self.signals.iter().any(|s| s != &self.key && !broad(s)))
     }
-}
-
-// Recall scored the entire note. Its reason list is capped at four:
-// if the list itself may be incomplete, don't reject an unseen hit.
-fn include_omitted_matches(note: &Value, signals: &mut BTreeSet<String>) -> bool {
-    let Some(reasons) = note["match_reasons"]
-        .as_array()
-        .filter(|rs| (1..4).contains(&rs.len()))
-    else {
-        return false;
-    };
-    for reason in reasons {
-        let term = match reason.as_str().and_then(|r| r.split_once(": ")) {
-            Some(("concept", name)) => format!("@{name}"),
-            Some(("text" | "title" | "tag" | "path" | "kind", word)) => word.to_owned(),
-            _ => return false,
-        };
-        signals.insert(term);
-    }
-    true
 }
 
 impl Query {
@@ -209,6 +190,25 @@ impl Query {
             });
         }
         Self {
+            question: raw.contains('?')
+                || exact.split_whitespace().next().is_some_and(|w| {
+                    matches!(
+                        w,
+                        "wann"
+                            | "wie"
+                            | "wo"
+                            | "warum"
+                            | "wieso"
+                            | "was"
+                            | "welche"
+                            | "when"
+                            | "how"
+                            | "where"
+                            | "why"
+                            | "what"
+                            | "which"
+                    )
+                }),
             terms,
             exact,
             has_identifier: words.iter().any(|w| w.identifier),
@@ -216,17 +216,24 @@ impl Query {
         }
     }
 
-    fn supports(&self, note: &Value) -> bool {
+    fn supported_by(
+        &self,
+        title: &str,
+        path: Option<&str>,
+        tags: &[String],
+        kind: &str,
+        text: &str,
+    ) -> bool {
         if self.words.len() < 3 && !self.has_identifier {
             return true;
         }
-        let heading = [&note["title"], &note["path"]]
-            .into_iter()
-            .chain(note["tags"].as_array().into_iter().flatten())
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let mut signals = recall::signals(&heading);
+        let mut signals = recall::signals(title);
+        if let Some(path) = path {
+            signals.extend(recall::signals(path));
+        }
+        for tag in tags {
+            signals.extend(recall::signals(tag));
+        }
         let anchored = self.terms.intersection(&signals).any(|s| !generic(s));
         // An explicitly named API in the title, path or tags is a focus in
         // its own right. For a body-only mention the query must lead with it.
@@ -245,10 +252,13 @@ impl Query {
                 .terms
                 .intersection(&signals)
                 .any(|s| s.starts_with('@') && !broad(s));
-        signals.extend(recall::signals(note["text"].as_str().unwrap_or_default()));
-        if note["truncated"] == true && !include_omitted_matches(note, &mut signals) {
-            return true;
-        }
+        // A spaced API (e.g. "collection service") can supply a concept
+        // absent from every individual word.
+        let phrase_match = self.terms.intersection(&signals).any(|s| {
+            s.starts_with('@') && !broad(s) && self.words.iter().all(|w| !w.signals.contains(s))
+        });
+        signals.extend(recall::signals(kind));
+        signals.extend(recall::signals(text));
         let first = &self.words[0];
         if self.words.len() == 1 {
             return signals.contains(&first.key)
@@ -257,7 +267,12 @@ impl Query {
                     .intersection(&signals)
                     .any(|s| s.starts_with('@') && !broad(s));
         }
-        if first.distinctive_id() && signals.contains(&first.key) {
+        if self
+            .words
+            .iter()
+            .find(|w| !generic(&w.key))
+            .is_some_and(|w| w.distinctive_id() && signals.contains(&w.key))
+        {
             return true;
         }
         if !self
@@ -271,10 +286,12 @@ impl Query {
             return true;
         }
         if translated
-            && self
-                .terms
-                .intersection(&signals)
-                .all(|s| s.starts_with('@'))
+            && (self.question
+                || phrase_match
+                || self
+                    .terms
+                    .intersection(&signals)
+                    .all(|s| s.starts_with('@')))
         {
             return true;
         }
@@ -579,18 +596,14 @@ fn memory_row(note: &Value, bytes: usize) -> (Value, Value, bool) {
 fn select<'a>(
     notes: &[&'a Value],
     path: Option<&str>,
-    query: Option<&Query>,
+    focused: bool,
     cap: usize,
 ) -> (Vec<&'a Value>, bool) {
     let direct = |n: &Value| path.is_some() && n["path"].as_str() == path;
-    let Some(query) = query else {
+    if !focused {
         return (notes.iter().copied().take(cap).collect(), notes.len() > cap);
-    };
-    let mut order: Vec<_> = notes
-        .iter()
-        .copied()
-        .filter(|n| direct(n) || query.supports(n))
-        .collect();
+    }
+    let mut order = notes.to_vec();
     order.sort_by_key(|n| (!direct(n), std::cmp::Reverse(rank(n))));
     let best = order.iter().map(|n| rank(n)).max().unwrap_or(0);
     let strong: Vec<_> = order
@@ -644,9 +657,20 @@ pub(super) fn with_observations(
     budget: usize,
     observations: &[Observation<'_>],
 ) -> Result<Value> {
-    compose(idx, edges, args, budget, observations, |command, query| {
-        recall::recall_with_focus(store, command, query, query.path.as_deref())
-    })
+    compose(
+        idx,
+        edges,
+        args,
+        budget,
+        observations,
+        |command, query, relevance| {
+            recall::recall_with_focus(store, command, query, query.path.as_deref(), |e| {
+                relevance.is_none_or(|q| {
+                    q.supported_by(&e.title, e.path.as_deref(), &e.tags, &e.kind, &e.text)
+                })
+            })
+        },
+    )
 }
 
 fn compose(
@@ -655,7 +679,7 @@ fn compose(
     args: &Args,
     budget: usize,
     observations: &[Observation<'_>],
-    retrieve: impl FnOnce(&str, &Args) -> Result<Value>,
+    retrieve: impl FnOnce(&str, &Args, Option<&Query>) -> Result<Value>,
 ) -> Result<Value> {
     let mut pack = Pack::new(budget)?;
     if let Some(limit) = args.limit {
@@ -684,7 +708,7 @@ fn compose(
     };
     let q = Query::new(seed);
     // A focused task searches: only matching notes, no pinned background.
-    let focused = q.terms.iter().any(|t| !t.starts_with('@'));
+    let focused = seed.chars().any(char::is_alphanumeric);
     let recall_args = Args {
         query: Some(seed.to_owned()),
         path: path.map(str::to_owned),
@@ -693,7 +717,14 @@ fn compose(
         limit: Some(if focused { 16 } else { 8 }),
         ..Default::default()
     };
-    let memories = retrieve(if focused { "search" } else { "context" }, &recall_args)?;
+    // A filename seed helps rank related notes. It isn't a question whose
+    // individual words all need to be independently supported.
+    let note_query = (focused && !query.is_empty()).then_some(&q);
+    let memories = retrieve(
+        if focused { "search" } else { "context" },
+        &recall_args,
+        note_query,
+    )?;
     let notes: Vec<_> = memories["results"]
         .as_array()
         .context("No recall results")?
@@ -703,8 +734,8 @@ fn compose(
         .collect();
     let (playtests, advice): (Vec<&Value>, Vec<&Value>) =
         notes.iter().copied().partition(|m| m["kind"] == "playtest");
-    let (advice, more_advice) = select(&advice, path, focused.then_some(&q), caps.memories);
-    let (playtests, more_tests) = select(&playtests, path, focused.then_some(&q), caps.tests);
+    let (advice, more_advice) = select(&advice, path, focused, caps.memories);
+    let (playtests, more_tests) = select(&playtests, path, focused, caps.tests);
     let mut partial = more_advice || more_tests;
 
     // Files: the requested path, then real matches, then one hop.
@@ -1019,7 +1050,7 @@ mod tests {
     #[test]
     fn focused_query_searches_and_drops_weak_background() {
         let mut command = String::new();
-        let result = compose(&empty(), &[], &ask("receipt retry"), 900, &[], |c, q| {
+        let result = compose(&empty(), &[], &ask("receipt retry"), 900, &[], |c, q, _| {
             command = c.to_owned();
             assert_eq!(q.query.as_deref(), Some("receipt retry"));
             Ok(json!({"results":[
@@ -1043,6 +1074,25 @@ mod tests {
         assert!(result["estimated_tokens"].as_u64().unwrap() < 200);
     }
 
+    impl Query {
+        fn supports(&self, note: &Value) -> bool {
+            let tags: Vec<_> = note["tags"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            self.supported_by(
+                note["title"].as_str().unwrap_or_default(),
+                note["path"].as_str(),
+                &tags,
+                note["kind"].as_str().unwrap_or_default(),
+                note["text"].as_str().unwrap_or_default(),
+            )
+        }
+    }
+
     #[test]
     fn long_queries_require_more_than_one_topic_or_incidental_body_mentions() {
         let note = json!({
@@ -1054,28 +1104,22 @@ mod tests {
             ("speed", true),
             ("wheel values", true),
             ("ReadWheelStats pressure threshold calibration", true),
+            ("Check ReadWheelStats pressure threshold calibration", true),
             ("pressure threshold calibration TuneAxle", true),
             ("vehicle speed handling changes", true),
             ("texture compression download speed", false),
             ("racing lap records wheel ReadWheelStats", false),
             ("texture compression download speed speed", false),
         ] {
-            let result = compose(&empty(), &[], &ask(query), 900, &[], |_, _| {
-                Ok(json!({"results":[note]}))
-            })
-            .unwrap();
-            assert_eq!(ids(&result["memories"]).len(), usize::from(keep), "{query}");
-            check_bytes(&result, 900);
+            assert_eq!(Query::new(query).supports(&note), keep, "{query}");
         }
-        let mut clipped = note;
-        clipped["truncated"] = json!(true);
-        assert!(Query::new("other terms beyond excerpt").supports(&clipped));
     }
 
     #[test]
     fn specific_translations_survive_without_literal_overlap() {
         let note = json!({"title":"Set up a countdown","text":"Use GetServerTimeNow."});
         assert!(Query::new("Wann endet die Rundenzeit genau").supports(&note));
+        assert!(Query::new("Wann endet der Countdown genau").supports(&note));
         let generic = json!({"title":"ScreenGui","text":"Menu layout"});
         assert!(
             !Query::new("Benutzeroberfläche in mehrere Sprachen übersetzen").supports(&generic)
@@ -1125,19 +1169,18 @@ mod tests {
     }
 
     #[test]
-    fn truncated_notes_use_full_body_evidence_when_available() {
-        let query = Query::new("aurora mountain horizon");
-        let mut note = json!({
-            "title":"Aurora","text":"Appearance on a clear winter night…",
-            "truncated":true,"match_reasons":["title: aurora"]
-        });
-        assert!(!query.supports(&note));
-        note["match_reasons"] = json!(["title: aurora", "text: horizon"]);
-        assert!(query.supports(&note));
-        note["match_reasons"] = json!(["title: aurora", "text: red", "text: blue", "text: amber"]);
-        assert!(query.supports(&note));
-        note["match_reasons"] = json!(["future format"]);
-        assert!(query.supports(&note));
+    fn kinds_and_spaced_identifiers_supply_evidence() {
+        assert!(Query::new("clamp quantity fix").supports(
+            &json!({"kind":"fix","title":"Inventory","text":"Clamp negative stack counts."})
+        ));
+        assert!(
+            Query::new("Mehrspieler Checkout testen")
+                .supports(&json!({"kind":"playtest","title":"Checkout","text":"Timed out."}))
+        );
+        assert!(
+            Query::new("collection service folder setup")
+                .supports(&json!({"title":"CollectionService","text":"Bind folder hierarchies."}))
+        );
     }
 
     #[test]
@@ -1152,9 +1195,14 @@ mod tests {
             files: vec![f],
             ..empty()
         };
-        let result = compose(&idx, &[], &ask("pathfinding stairs"), 900, &[], |_, _| {
-            Ok(json!({"results":[]}))
-        })
+        let result = compose(
+            &idx,
+            &[],
+            &ask("pathfinding stairs"),
+            900,
+            &[],
+            |_, _, _| Ok(json!({"results":[]})),
+        )
         .unwrap();
         for section in ["files", "memories", "tests", "graph", "warnings"] {
             assert_eq!(result[section], json!([]), "{section}");
@@ -1168,7 +1216,7 @@ mod tests {
             "Never trust the client price. {}",
             "The server recomputes every total from the catalog. ".repeat(20)
         );
-        let result = compose(&empty(), &[], &ask("price"), 900, &[], |_, _| {
+        let result = compose(&empty(), &[], &ask("price"), 900, &[], |_, _, _| {
             Ok(json!({"results":[
                 {"id":"r-1","kind":"rule","scope":"project","score":300,"title":"Price","text":long}
             ]}))
@@ -1190,7 +1238,7 @@ mod tests {
             scope: Some("project".into()),
             ..Default::default()
         };
-        let result = compose(&empty(), &[], &args, 900, &[], |_, q| {
+        let result = compose(&empty(), &[], &args, 900, &[], |_, q, _| {
             assert_eq!(q.scope.as_deref(), Some("project"));
             Ok(json!({"results":[
                 {"id":"p-1","kind":"fix","scope":"project","score":180,"title":"Shop","text":"Retry on timeout","source_status":"changed","links":["p-2"]},
@@ -1217,7 +1265,7 @@ mod tests {
                 limit: Some(1),
                 ..ask(query)
             };
-            let result = compose(&empty(), &[], &args, 900, &[], |actual, input| {
+            let result = compose(&empty(), &[], &args, 900, &[], |actual, input, _| {
                 assert_eq!(actual, command);
                 assert_eq!(input.kind.as_deref(), Some("fix"));
                 assert_eq!(input.scope.as_deref(), Some("project"));
@@ -1248,7 +1296,7 @@ mod tests {
             status: "failed",
             summary: "Checkout timed out",
         });
-        let result = compose(&empty(), &[], &ask("checkout"), 900, &observations, |_, _| {
+        let result = compose(&empty(), &[], &ask("checkout"), 900, &observations, |_, _, _| {
             Ok(json!({"results":[
                 {"id":"p-test","kind":"playtest","scope":"project","score":300,"text":"Checkout passed"}
             ]}))
@@ -1283,7 +1331,7 @@ mod tests {
                 ..Default::default()
             };
             for budget in [128, 900] {
-                let result = compose(&empty(), &[], &args, budget, &observations, |_, _| {
+                let result = compose(&empty(), &[], &args, budget, &observations, |_, _, _| {
                     Ok(json!({"results":[
                         {"id":"p-test","kind":"playtest","scope":"project","text":"Shared result"},
                         {"id":"l-test","kind":"playtest","scope":"private","text":"Local result"}
@@ -1318,7 +1366,7 @@ mod tests {
             ..empty()
         };
         let mut command = String::new();
-        let result = compose(&idx, &[], &Args::default(), 900, &[], |c, _| {
+        let result = compose(&idx, &[], &Args::default(), 900, &[], |c, _, _| {
             command = c.to_owned();
             Ok(json!({"results":[
                 {"id":"h-1","kind":"handoff","scope":"project","text":"Next: wire the shop UI."}
@@ -1370,7 +1418,7 @@ mod tests {
             files: vec![shop, util, far],
             ..empty()
         };
-        let result = compose(&idx, &edges, &ask("PurchaseItem"), 900, &[], |_, _| {
+        let result = compose(&idx, &edges, &ask("PurchaseItem"), 900, &[], |_, _, _| {
             Ok(json!({"results":[]}))
         })
         .unwrap();
@@ -1467,7 +1515,7 @@ mod tests {
             path: Some("src\\server\\Shop.lua".into()),
             ..Default::default()
         };
-        let result = compose(&idx, &edges, &args, 900, &[], |c, q| {
+        let result = compose(&idx, &edges, &args, 900, &[], |c, q, _| {
             assert_eq!(c, "search");
             assert_eq!(q.query.as_deref(), Some("Shop"));
             Ok(json!({"results":[
@@ -1524,7 +1572,7 @@ mod tests {
                 summary: "Checkout timed out",
             },
         ];
-        let result = compose(&idx, &edges, &ask("Purchase"), 900, &evidence, |_, _| {
+        let result = compose(&idx, &edges, &ask("Purchase"), 900, &evidence, |_, _, _| {
             Ok(json!({"results":[]}))
         })
         .unwrap();
@@ -1556,7 +1604,7 @@ mod tests {
             files: vec![f],
             ..empty()
         };
-        let result = compose(&idx, &[], &ask("ProcessReceipt"), 200, &[], |_, _| {
+        let result = compose(&idx, &[], &ask("ProcessReceipt"), 200, &[], |_, _, _| {
             Ok(json!({"results":[
                 {"id":"f-1","kind":"fix","scope":"project","score":300,"text":long},
                 {"id":"f-2","kind":"fix","scope":"project","score":280,"text":long}

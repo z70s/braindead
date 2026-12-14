@@ -1,33 +1,29 @@
 # Braindead context-cost benchmark
 
-Measures what it costs an agent, in estimated tokens, to collect the facts a
-typical Roblox task needs. It runs the same tasks against a baseline (legacy context)
-and a candidate (brief) through their real CLIs, using one scripted agent
-policy. A task counts as solved only when every required fact was shown to
-the agent. See [task-level results](RESULTS.md) for measured 0.3.0 and 0.4.0 workflows.
+Measures the cost of collecting facts for scripted Roblox tasks through
+the baseline `context` and candidate `brief` CLIs. A task counts as solved
+only when the agent has seen every required fact.
+See [task-level results](RESULTS.md) for measured workflows.
 
 ## Run
 
-Use Python 3.9 or later with only its standard library. Run from this folder
-or pass the script path from the repository root.
+The default run uses only the Python standard library. From the repository
+root, set `OLD` and `NEW` to the baseline and candidate executables.
 
 ```sh
 python benchmarks/context/context_bench.py \
-  --baseline dist/github-v0.2.0/Braindead/braindead.exe \
-  --candidate path/to/0.4/braindead.exe \
-  --budget 900 --json report.json
+  --baseline "$OLD" --candidate "$NEW" \
+  --budget 900 --repeat 3 --json report.json
 ```
 
 - `--json FILE` writes the full report. `--json -` prints the report to
   stdout as UTF-8 and sends the table to stderr.
-- `--repeat N` runs each binary N times on fresh games and reports whether
-  outcome, token totals and call sequence were identical.
+- `--repeat N` runs each binary on N fresh games. See [Report](#report)
+  for the per-run summaries and how to compare costs.
 - `--validate-only` checks the fixture without running an executable.
 - `--keep` keeps the temporary directories for inspection.
-- `--tiktoken` adds optional `cl100k_base` counts, see Cost.
-- Policy knobs are listed by `--help`. Defaults are recorded in
-  `meta.policy` of every report. Change them only for both tools at once,
-  which is what the script does.
+- `--tiktoken` adds optional `cl100k_base` counts. See [Cost](#cost).
+- `--help` lists policy options. Each report records them in `meta.policy`.
 
 Exit code 2 means a fixture problem, or a failed `init`, `save` or `link`
 during setup. Failed calls during a task are recorded, not fatal.
@@ -51,12 +47,9 @@ your user permissions, so only run executables you trust.
 | `fixtures/v1/memories.json` | 25 memories (rules, fixes, decisions, playtests, handoffs, tasks, knowledge, 2 global), 7 links and 3 file mutations |
 | `fixtures/v1/tasks.json` | 10 positive tasks (5 English, 5 German) and 3 negative controls (2 English, 1 German) |
 
-The game and all memories are invented. The `.luau` files are fixtures, not
-part of Braindead. A future 0.4 indexer run on this repository will see them
-unless it excludes `benchmarks/`.
-
-Setup order per binary: copy the game, `init`, save every memory in file
-order (`--path` where given), add the links, then apply the mutations. The
+The game and all memories are invented. For each binary, the harness copies
+the game, runs `init`, saves every memory in file order (`--path` where
+given), adds the links and applies the mutations. The
 mutations make two linked memories `changed` (a limit changed from 99 to 25,
 an interval from 120 to 180) and one `unavailable` (its file is deleted and
 replaced by a new module). The status each binary reports right after setup
@@ -70,11 +63,16 @@ required facts. All criteria are identical for both tools.
 
 - **memory** facts are exact phrases that occur only in memory text.
 - **code** facts are exact phrases that occur only in the mutated sources.
-- **status** facts need the memory's ID and one listed status word
-  (`changed`, `stale`, `unavailable`, `missing` and similar) in the same
-  result entry. For JSON output only fields whose names contain `status`,
-  `stale` or `state` count. For text output, the entry is the block between
-  blank lines. Matching uses word boundaries, so `unchanged` never counts.
+- **status** facts require the target memory's own entry. In text, its
+  header must identify the memory and the same blank-line-delimited block
+  must contain a listed status word. In JSON, the word must appear in a
+  field whose name contains `status`, `stale` or `state`. A true `stale`
+  flag also counts. Word boundaries keep `unchanged` from matching `changed`.
+
+Precision and recall count each delivered memory once per task. The harness
+recognizes text result headers, top-level `get` objects and direct JSON rows
+in `results`, `memories` or `tests`. IDs in links or hints can guide a later
+`get`. They count only when the agent receives the entry itself.
 
 Matching ignores case and collapses whitespace. It runs over every output the
 agent read, including decoded JSON strings. Before any run, `validate_fixture`
@@ -96,13 +94,14 @@ problem aborts the run.
 | T08 | de | EquipPet with pets not owned | rule, linked fix, ownership check |
 | T09 | en | Continue daily reward streak | handoff with next action and blocker, reset constant |
 | T10 | de | Server hangs on InvokeClient | global rule, project fix |
-| N01 | en | Spatial voice chat | nothing known; decoy: music volume note |
-| N02 | de | Immersive ads in the lobby | nothing known; decoy: lobby shop prompt note |
-| N03 | en | Discord webhook for moderation logs | nothing known; decoy: analytics logging note |
+| N01 | en | Spatial voice chat | avoid music volume decoy |
+| N02 | de | Immersive ads in the lobby | avoid lobby shop prompt decoy |
+| N03 | en | Discord webhook for moderation logs | avoid analytics logging decoy |
 
-A negative control passes when no forbidden decoy fact appears in memory
-output. The number of memories surfaced and the tokens spent are reported
-next to it.
+A negative control passes when the first lookup omits the forbidden decoy
+phrase. Other memories can still appear. Check each control's `surfaced`
+list and call exit code to distinguish a successful lookup with no memories
+from an unrelated result or a failed call.
 
 ## Scripted agent policy
 
@@ -111,70 +110,77 @@ soon as every required fact has been shown. This stop check knows the
 criteria, which makes the agent optimistic in the same way for both tools.
 Negative controls run only the first memory lookup.
 
-1. **First lookup.** Baseline: `context --query Q --limit 5` (text output by
-   default, `--baseline-format json` switches). Candidate:
+1. **First lookup.** The baseline runs `context --query Q --limit 5` in text
+   mode unless `--baseline-format json` is set. The candidate runs
    `--json brief --query Q --budget 900`.
-2. **Full memories.** While memory or status facts are missing, `--json get
-   --id ID` for up to 3 surfaced IDs in order of appearance. An ID is skipped
-   when its full text has already been shown.
-3. **One retry.** If memory or status facts are still missing, the
-   reformulated query: baseline `search --query Q2 --limit 5`, candidate
-   another `brief`. Then up to 2 more `get` calls.
-4. **Code.** While code facts are missing. The candidate first calls
-   `--json source --path P --line N --limit 12` for up to 3 `(path, line)`
-   pairs its output named. Only paths that exist in the game are used. Then
-   both tools use the same local tools: a literal `grep -rnF TERM src` per task
-   term (output capped at 20 lines) and up to 3 reads of 30 lines starting 5
-   lines before a hit. Files named in memory output are read first.
+2. **Full memories.** While memory or status facts are missing, the agent
+   tries `--json get --id ID` for up to 3 IDs in order of appearance. It
+   fetches each ID at most once and skips complete text unless the task
+   still needs that memory's status.
+3. **One retry.** If memory or status facts are still missing, the baseline
+   runs `search --query Q2 --limit 5` and the candidate runs another `brief`
+   with the reformulated query. Each can make up to 2 more `get` calls.
+4. **Code.** If code facts are missing, the candidate tries up to 3
+   `--json source --path P --line N --limit 12` calls at distinct locations
+   in existing files. Use `--max-source 0` to go straight to local lookup.
+   Both workflows can then run a literal `grep -rnF TERM src` per task term
+   (up to 20 lines) and read up to 3 windows of 30 lines starting 5 lines
+   before a hit. Files named in memory output take priority.
+
+The agent skips a source excerpt or local read only when previous excerpts
+and reads together cover the entire requested range in the same file.
+Partial overlap still costs a full call.
 
 The `--root` argument is harness plumbing and is not counted. The agent is
 assumed to work inside the game folder.
 
 ## Cost
 
-Per call: input = the command line the agent writes, output = stdout plus
-stderr as returned, failed calls and retries included. Each is estimated as
-**`ceil(UTF-8 bytes / 3)`**. This is an estimate, not a tokenizer. With
-`--tiktoken`, and only if `tiktoken` is already installed, `cl100k_base`
-counts are added under `*_tiktoken`. It is off by default because tiktoken
-may download its encoding file. It is not Claude's tokenizer either. Nothing
-needs to be installed. `--call-overhead N` adds
-N tokens per call for tool-call framing. The default is 0, and the call
-counts are reported so you can apply your own overhead. The task prompt is
-the same for both tools and is not counted.
+The harness estimates **`ceil(UTF-8 bytes / 3)`** separately for the command
+line and the combined stdout and stderr. With `--tiktoken`, the harness also
+counts `cl100k_base` tokens if `tiktoken` is installed. It may download its
+encoding on first use.
 
-`tokens_per_resolved_task` = all tokens of all positive tasks, including
-unresolved ones, divided by the number of resolved tasks. `tokens_resolved_only`
-and the per-task rows are reported too. Compare tools only on tasks both
-resolved, and read unresolved tasks as failures, not as cheap runs.
+`--call-overhead N` adds N tokens to both cost totals for every call,
+including local lookups, retries and failures. The default is 0. The
+shared task prompt is excluded. The brief budget applies to output alone.
+
+`tokens_per_resolved_task` divides the cost of all positive tasks, including
+failures, by the number solved. `tokens_resolved_only` sums costs for solved
+tasks. Compare individual task costs only when both tools solved the task.
 
 ## Report
 
-`summary.<tool>` has resolved and unresolved task IDs, token totals split
-into input and output, calls, failed calls, tasks that needed local
-grep/read, mean precision and recall of surfaced memories against
-`relevant`, facts shown per origin, negative-control results and
-`brief_over_budget`. That last field counts `brief` outputs whose estimate
-exceeds `--budget`. With `--tiktoken`, `brief_over_budget_cl100k` separately counts overshoots using the cl100k_base encoding. `tasks.<tool>[]` holds every call with command, exit
-code, bytes, estimated tokens and duration. `meta` records fixture version
-and SHA-256, binary versions and hashes, the policy, the estimator, setup
-statuses and repeatability.
+The table, `summary.<tool>` and `tasks.<tool>[]` describe the first run.
+The summary covers outcomes, costs, calls, local fallback, mean per-task
+precision and recall against `relevant`, facts by origin and negative
+controls. `brief_over_budget` counts successful briefs above the estimated
+budget. `brief_over_budget_cl100k` checks the same limit with `cl100k_base`.
+Task rows include each command, exit code, byte and token counts and timing.
 
-## Candidate contract (0.4)
+With `--repeat 3`, check the unresolved IDs in each run under
+`meta.determinism.<tool>.summaries`. For each workflow, take the median
+of the three `tokens_per_resolved_task` values or, with `--tiktoken`, the
+three `tiktoken_per_resolved_task` values. The harness compares setup
+statuses, outcomes, surfaced memories, missing facts, token totals, commands
+and exit codes. It normalizes generated IDs in commands, but their
+`cl100k_base` lengths can vary and make `identical` false.
 
-The harness relies only on this. Anything else in the output is just
-counted.
+## Candidate contract
 
 - `braindead --root GAME --json brief --query TEXT --budget N` exits 0 and
   prints JSON. Its UTF-8 size, trailing newline included, should stay within
-  `N * 3` bytes; violations are counted, not rejected.
+  `N * 3` bytes. The harness records overshoots and continues.
 - Memory entries are JSON objects with `id` and, for linked files,
   `source_status` (or another field whose name contains `status`, `stale` or
   `state`) holding `changed`, `unavailable` and similar.
-- Code locations are objects with `path` (project-relative, `/`-separated)
-  and an integer `line` (or `start_line`), or `path:line` strings.
+- Code locations can be `path:line` strings or objects with a project-relative
+  `path`, `file` or `from` and a positive `line` or `start_line`. Nested
+  `symbols`, `remotes` and `requires` entries inherit the parent file for
+  their `line` values.
 - `--json source --path PATH --line N --limit 12` and `--json get --id ID`
-  exit 0 and print the source excerpt or the full memory.
+  exit 0 and print the source excerpt or the full memory. The excerpt's
+  `end_line` marks the last line covered.
 - Unknown commands make a non-zero exit. The harness records that as a failed
   call and continues with local tools, as 0.2.0 shows.
 
