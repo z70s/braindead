@@ -4,6 +4,9 @@ Compare two standalone CLI binaries on frozen Roblox notes and queries.
 [Read the results](RESULTS.md) for measured rankings, misses and false
 positives, including the latest unreleased comparison.
 
+For task-level measurements, see [scripted retrieval](context/RESULTS.md)
+and [multi-file repairs by coding agents](agents/RESULTS.md).
+
 ## Run both sets
 
 Use Python 3.9 or later with its standard library. Extract the baseline and

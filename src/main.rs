@@ -285,6 +285,7 @@ fn install_guides(root: &Path) -> Result<()> {
         include_str!("../tests/fixtures/agent-v030.md"),
         include_str!("../tests/fixtures/agent-v040.md"),
         include_str!("../tests/fixtures/agent-v050.md"),
+        include_str!("../tests/fixtures/agent-v060.md"),
     ];
     let mut pending = Vec::new();
     for name in ["AGENTS.md", "CLAUDE.md"] {

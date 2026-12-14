@@ -3,12 +3,12 @@
 Run a search for the problem in your own words, or use the exact Luau identifier when you know it.
 
 ```sh
-braindead search --query "Wie kann ich den Spielstand speichern?"
+braindead search --query "save player progress"
 braindead search --query "DataStoreService UpdateAsync" --scope global --json
 braindead context --query "respawn"
 ```
 
-The first query can find a note that only mentions `UpdateAsync`. The two German terms refer to the same persistence concept. A search for `respawn` can surface a fix about `CharacterAdded`. Use `search` for matches and `context` for a session summary. Both collapse exact duplicate notes. Use `list` to see every stored copy.
+The first query can find a note about `UpdateAsync`. A search for `respawn` can surface a fix about `CharacterAdded`. Use `search` for matches and `context` for a session summary. Both collapse exact duplicate notes. Use `list` to see every stored copy.
 
 Context keeps the strongest match first, then makes room for the current game's handoff, a reusable lesson and a project note. It can also include one note linked directly from the top result. Scope and kind filters still apply. Small limits can leave some of these out.
 
@@ -32,6 +32,8 @@ Search ignores case. It keeps whole identifiers and splits words such as `ShopRe
 Try `CollectionService`, `collection service` or `Markierungen`. The concept dictionary recognizes known API phrases in queries and notes. A single recognized identifier stays intact in the query, so `ReserveServer` does not retrieve every note mentioning a server. German spelling variants such as `Tür` and `Tuer` resolve to the same concept. Common verb forms such as `speichert` and `retried` resolve to known dictionary entries. Compounds such as `Spielerkollisionsgruppen` can have up to three recognized parts. Use a tag for invented terms or longer compounds.
 
 For longer queries, `brief` checks the full note, including its kind, before it limits the list of candidates. It usually requires several matching words. The returned text may still be shortened to fit the budget. A direct file link, a named API or a specific translated concept in the title or tags can be enough on its own. If an expected note is missing, try `search` and read its `match_reasons`. A playtest note in a brief appears under `tests`.
+
+When several problems share a query and the list is full, `brief` can replace a redundant result with a strong match whose title or tags cover at least two additional query terms. It keeps the top result and protects direct file matches. Follow-up hints preserve the complete query or omit it if it would be too long.
 
 ## How local associations work
 

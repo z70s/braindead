@@ -4,7 +4,7 @@
 
 Braindead connects saved decisions to Luau source, follows dependencies across your game and selects regression checks for the files you change.
 
-On [10 scripted retrieval tasks](#token-cost) with local search, the unreleased `brief` workflow used **35% fewer tokens per solved task** than `context` in 0.3.0, including follow-up calls. For three small fixes in a separate agent trial, direct file lookup cost less.
+On [10 scripted retrieval tasks](#token-cost) with local search, the unreleased `brief` workflow used **35% fewer tokens per solved task** than `context` in 0.3.0, including follow-up calls. In [multi-file repair trials](benchmarks/agents/RESULTS.md), direct lookup with the same project notes cost less.
 
 [Download 0.6.0](https://github.com/z70s/braindead/releases/tag/v0.6.0) · [Agent guide](docs/agents.md) · [Try Parcel Shop](#try-parcel-shop)
 
@@ -116,9 +116,11 @@ Both workflows solved all 10 synthetic Roblox retrieval tasks with the same loca
 | Workflow | Calls | Tokens per solved task |
 | --- | ---: | ---: |
 | 0.3.0 release · `context` | 26 | 761.7 |
-| Current source build (unreleased) · `brief` | 22 | 495.0 |
+| Unreleased build `f67e4f4` · `brief` | 22 | 495.0 |
 
-Requesting source excerpts first took 38 calls and 733.4 tokens per solved task versus 26 calls and 761.6 for the control. In a separate [agent trial](benchmarks/context/RESULTS.md#small-fix-trial) on three small code fixes, starting with `brief` cost 18.5% more tool tokens than direct local search.
+Requesting source excerpts first took 38 calls and 733.4 tokens per solved task versus 26 calls and 761.6 for the control.
+
+In [24 agent runs across three multi-file repairs](benchmarks/agents/RESULTS.md), every first patch passed the Lune checks. Starting with `brief` used 29.5% more tool tokens than local lookup by default and 3.2% more when both groups were asked to target their reads. Both groups could consult the same project notes.
 
 The [retrieval benchmark](benchmarks/context/RESULTS.md#precision-build) covers one small game. It excludes model reasoning, shared prompts and MCP overhead. [Repeat the comparison](benchmarks/context/RESULTS.md#reproduce).
 

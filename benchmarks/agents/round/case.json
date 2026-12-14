@@ -1,0 +1,53 @@
+{
+  "task": "Players in our obstacle-course round game reported three regressions after a recent gameplay refactor:\n\n1. Checkpoint backtracking regression: During an active round on a multi-stage course, if a participant advances to a later checkpoint (for example stage 3) and then accidentally steps onto an earlier checkpoint pad (such as stage 1 or 2), their saved checkpoint rolls back to that earlier stage. When they later fall off the course, they respawn at the earlier checkpoint instead of their highest reached stage, and their end-of-round checkpoint count also drops.\n2. Missing post-respawn spawn protection: After a participant falls into the void or is eliminated by a hazard, they wait through the respawn delay before reappearing at their active checkpoint. Immediately after respawning, however, a hazard hit inside the configured spawn-protection window still eliminates them instead of being blocked.\n3. Broken win-streak reward scaling: At round end, finishers with a 0-win streak or an intermediate streak below the cap are being paid as if they had the maximum streak multiplier, while finishers whose streak exceeds the configured step cap receive an uncapped multiplier instead of clamping at the maximum cap.\n\nReproduction:\n- Start an active round with multiple participants on a multi-checkpoint course.\n- Advance a participant through stages 1, 2, and 3, then touch stage 1 again and fall into the void; after the respawn delay elapses, observe that their saved stage and respawn coordinates revert to stage 1.\n- Trigger a fall-out or hazard elimination, wait for the respawn delay to complete the respawn, and trigger a hazard hit shortly afterward (before the spawn-protection duration has elapsed since respawn); observe that the hit eliminates the player instead of being ignored as spawn-protected.\n- Finish a round with a 0-streak finisher, an intermediate-streak finisher, and an over-cap streak finisher; observe inflated coin and XP payouts for both the 0-streak and over-cap finishers.\n\nAcceptance contract:\n- Checkpoint progression within an active round must be strictly non-regressing: re-touching the current checkpoint or touching any earlier checkpoint pad must be ignored and must preserve the player's highest reached stage, earlier split timestamps, and active respawn anchor. Checkpoint state resets only when a new round begins.\n- Post-respawn spawn protection must begin when the respawn actually completes (not when the player died): hazard hits strictly before the protection expiry timestamp after respawn completion must be blocked without incrementing death counts or scheduling another respawn, while hits at or after expiry eliminate normally. Duplicate fall-outs while already awaiting respawn must remain ignored, and spectators or finished players must not respawn.\n- Round completion reward multipliers must clamp qualifying win streaks between 0 and the configured maximum streak steps: a 0-streak finisher receives a 1.0x streak multiplier, intermediate streaks scale linearly per step, and streaks above the cap clamp at the maximum step bonus. Spectators earn zero coins and XP without losing their streak, and non-finishing active participants earn participation and checkpoint rewards without placement, flawless, or win-streak bonuses.\n- All round lifecycle, checkpoint, respawn, reward, and standings checks must pass cleanly without changing configured gameplay constants or breaking unaffected behavior.",
+  "query": "round checkpoint respawn spawn protection streak reward regression",
+  "notes": [
+    {
+      "title": "Checkpoints only move forward during an active round",
+      "text": "Once a participant reaches a checkpoint stage in the current round, touching an earlier pad or re-touching the same pad must never roll back their saved stage, split timestamps, or respawn anchor. Checkpoint progress resets only when a fresh round starts.",
+      "path": "src/CheckpointTracker.luau",
+      "kind": "rule"
+    },
+    {
+      "title": "Spawn protection starts when the respawn finishes",
+      "text": "Falling into the void or hitting a course hazard triggers a respawn delay before placing the player back at their active checkpoint pad. Post-respawn hazard immunity lasts for the full protection window measured from the moment the player actually re-enters the course, not while they are waiting to respawn.",
+      "path": "src/RespawnCoordinator.luau",
+      "kind": "rule"
+    },
+    {
+      "title": "Win streak reward multiplier caps at the configured tier ceiling",
+      "text": "To keep the obby coin economy bounded on long play sessions, completion payouts scale with the player's qualifying win streak up to the configured step cap and stop growing beyond it. Zero-streak finishers receive the unboosted 1.0x multiplier, and spectators receive zero payout.",
+      "path": "src/RewardCalculator.luau",
+      "kind": "decision"
+    },
+    {
+      "title": "Course catalog stores static stage transforms and map multipliers",
+      "text": "All obstacle courses are defined in the static catalog with deterministic start spawns, ordered checkpoint transforms, par times, and reward multipliers so round logic stays independent of workspace StreamingEnabled load order.",
+      "path": "src/StageCatalog.luau",
+      "kind": "decision"
+    },
+    {
+      "title": "Spectating never resets a player win streak",
+      "text": "Only active participants who fail to finish reset their win streak in the session standings ledger. Late joiners who spectate an in-progress round keep their prior win streak, total wins, and coin balance unchanged until they play an active round.",
+      "path": "src/LeaderboardLedger.luau",
+      "kind": "rule"
+    }
+  ],
+  "edits": [
+    {
+      "path": "src/CheckpointTracker.luau",
+      "before": "stageIndex <= progress.highestStage",
+      "after": "stageIndex == progress.highestStage"
+    },
+    {
+      "path": "src/RespawnCoordinator.luau",
+      "before": "record.protectedUntil = now + RoundConfig.SPAWN_PROTECTION_SECONDS",
+      "after": "record.protectedUntil = record.diedAt + RoundConfig.SPAWN_PROTECTION_SECONDS"
+    },
+    {
+      "path": "src/RewardCalculator.luau",
+      "before": "math.min(normalizedStreak, RoundConfig.MAX_STREAK_STEPS)",
+      "after": "math.max(normalizedStreak, RoundConfig.MAX_STREAK_STEPS)"
+    }
+  ]
+}

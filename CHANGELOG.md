@@ -28,6 +28,9 @@
 - Check for conflicting titles, signed numbers and differing comparison
   operators before grouping duplicate notes. Report untouched tasks and
   handoffs starting at 90 days.
+- Keep distinct issues in a full `brief` and avoid truncated follow-up
+  queries. Updated agent instructions recommend small, targeted source
+  reads. See the [multi-file repair trials](benchmarks/agents/RESULTS.md).
 
 ## 0.6.0
 

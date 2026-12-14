@@ -113,17 +113,20 @@ impl Pack {
         self.left += self.reserve;
         self.body["partial"] = json!(self.partial);
         if self.partial {
-            let hints = if hints.is_empty() {
-                vec!["increase budget or limit".to_owned()]
-            } else {
-                hints
-            };
+            // Don't spend the rest of the response echoing a long user
+            // query. A clipped query would silently change a follow-up.
             for hint in hints {
-                self.push("next", json!(hint), None)?;
+                if hint.len() <= NEXT_RESERVE {
+                    self.push("next", json!(hint), None)?;
+                }
             }
         }
         if self.body["next"].as_array().is_none_or(Vec::is_empty) {
-            self.body.as_object_mut().unwrap().remove("next");
+            if self.partial {
+                self.push("next", json!("increase budget or limit"), None)?;
+            } else {
+                self.body.as_object_mut().unwrap().remove("next");
+            }
         }
         // The estimate itself can shrink by a digit at e.g. 1000 -> 999.
         loop {
@@ -590,23 +593,70 @@ fn memory_row(note: &Value, bytes: usize) -> (Value, Value, bool) {
     (row, short, cut)
 }
 
+/// When the shortlist is full, a body-only match can crowd out a second
+/// issue in the same request. Keep the top result and every direct link.
+/// Only give up a redundant slot for two new, explicit heading terms.
+fn cover_topics(query: &Query, path: Option<&str>, strong: &mut [&Value], cap: usize) {
+    if strong.len() <= cap || cap < 2 || query.words.len() < 3 {
+        return;
+    }
+    let mut topics: Vec<_> = strong
+        .iter()
+        .map(|note| {
+            let mut fields = recall::signals(note["title"].as_str().unwrap_or_default());
+            for tag in note["tags"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                fields.extend(recall::signals(tag));
+            }
+            query
+                .words
+                .iter()
+                .map(|w| w.key.as_str())
+                .filter(|k| !generic(k) && fields.contains(*k))
+                .collect::<HashSet<_>>()
+        })
+        .collect();
+    let mut covered: HashSet<_> = topics[..cap].iter().flatten().copied().collect();
+    // Replace the lowest-ranked redundant note first. A topic that
+    // already appears anywhere in the shortlist is not new.
+    for i in (1..cap).rev() {
+        if path.is_some() && strong[i]["path"].as_str() == path {
+            continue;
+        }
+        if topics[i]
+            .iter()
+            .all(|t| topics[..i].iter().any(|earlier| earlier.contains(t)))
+            && let Some(j) =
+                (cap..strong.len()).find(|&j| topics[j].difference(&covered).nth(1).is_some())
+        {
+            covered.extend(&topics[j]);
+            strong.swap(i, j);
+            topics.swap(i, j);
+        }
+    }
+}
+
 /// Pick the notes worth reading. With a query only real matches count, and
 /// a hit far below the best one is dropped. Returns the picks and whether
 /// more strong notes exist than the cap allows.
 fn select<'a>(
     notes: &[&'a Value],
     path: Option<&str>,
-    focused: bool,
+    query: Option<&Query>,
     cap: usize,
 ) -> (Vec<&'a Value>, bool) {
     let direct = |n: &Value| path.is_some() && n["path"].as_str() == path;
-    if !focused {
+    let Some(query) = query else {
         return (notes.iter().copied().take(cap).collect(), notes.len() > cap);
-    }
+    };
     let mut order = notes.to_vec();
     order.sort_by_key(|n| (!direct(n), std::cmp::Reverse(rank(n))));
     let best = order.iter().map(|n| rank(n)).max().unwrap_or(0);
-    let strong: Vec<_> = order
+    let mut strong: Vec<_> = order
         .into_iter()
         .filter(|n| {
             direct(n)
@@ -615,6 +665,7 @@ fn select<'a>(
                         || n["scope"] == "global" && rank(n) * 100 >= best * 15)
         })
         .collect();
+    cover_topics(query, path, &mut strong, cap);
     // Follow one link from the best note when the target also matched.
     let mut picked: Vec<_> = strong.iter().copied().take(cap).collect();
     if let Some(top) = picked.first().copied()
@@ -734,8 +785,9 @@ fn compose(
         .collect();
     let (playtests, advice): (Vec<&Value>, Vec<&Value>) =
         notes.iter().copied().partition(|m| m["kind"] == "playtest");
-    let (advice, more_advice) = select(&advice, path, focused, caps.memories);
-    let (playtests, more_tests) = select(&playtests, path, focused, caps.tests);
+    let focus = focused.then_some(&q);
+    let (advice, more_advice) = select(&advice, path, focus, caps.memories);
+    let (playtests, more_tests) = select(&playtests, path, focus, caps.tests);
     let mut partial = more_advice || more_tests;
 
     // Files: the requested path, then real matches, then one hop.
@@ -952,13 +1004,10 @@ fn compose(
             .kind
             .as_deref()
             .map_or_else(String::new, |k| format!(" --kind {k}"));
-        hints.push(format!(
-            "search --query \"{}\"{scope}{kind}",
-            clip(seed, 60)
-        ));
+        hints.push(format!("search --query {}{scope}{kind}", json!(seed)));
     }
     if focused && strong.len() > room {
-        hints.push(format!("code --query \"{}\"{scope}", clip(seed, 60)));
+        hints.push(format!("code --query {}{scope}", json!(seed)));
     }
     pack.finish(hints)
 }
@@ -1033,6 +1082,54 @@ mod tests {
             assert_eq!(result["partial"], true);
             assert!(result["next"].is_array());
         }
+    }
+
+    #[test]
+    fn capped_brief_keeps_independent_topics_and_complete_query_hints() {
+        let query = "profile handoff retries after a server move and inventory capacity checks";
+        let response = compose(&empty(), &[], &ask(query), 900, &[], |_, _, _| {
+            Ok(json!({"results":[
+                {"id":"a","kind":"rule","scope":"project","score":500,"title":"Profile handoff"},
+                {"id":"b","kind":"rule","scope":"project","score":450,"title":"Profile handoff context"},
+                {"id":"c","kind":"rule","scope":"project","score":420,"title":"Server retries"},
+                {"id":"d","kind":"rule","scope":"project","score":390,"title":"Inventory capacity","source_status":"changed"},
+                {"id":"e","kind":"rule","scope":"project","score":5,"title":"Move checks"}
+            ]}))
+        }).unwrap();
+        assert_eq!(ids(&response["memories"]), ["a", "d", "c"]);
+        assert_eq!(response["memories"][1]["source_status"], "changed");
+        assert_eq!(
+            response["next"],
+            json!([format!("search --query \"{query}\"")])
+        );
+        check_bytes(&response, 900);
+    }
+
+    #[test]
+    fn topic_coverage_preserves_direct_links_and_single_term_matches() {
+        let query = Query::new("cash balance gift receipt");
+        let notes = [
+            json!({"title":"Cash balance"}),
+            json!({"title":"Balance","path":"src/Cash.luau"}),
+            json!({"title":"Receipt"}),
+            json!({"tags":["gift","receipt"]}),
+        ];
+        let mut order = notes.each_ref();
+        cover_topics(&query, Some("src/Cash.luau"), &mut order, 2);
+        assert_eq!(order, notes.each_ref());
+        cover_topics(&query, None, &mut order[..3], 2);
+        assert_eq!(order, notes.each_ref());
+        cover_topics(&query, None, &mut order, 2);
+        assert_eq!(order[1], &notes[3]);
+        let mut order = [&notes[0], &notes[1], &notes[3], &notes[2]];
+        let original = order;
+        cover_topics(&query, None, &mut order, 3);
+        assert_eq!(order, original);
+        let mut pack = Pack::new(128).unwrap();
+        pack.partial = true;
+        let result = pack.finish(vec!["huge".repeat(80)]).unwrap();
+        assert_eq!(result["next"], json!(["increase budget or limit"]));
+        check_bytes(&result, 128);
     }
 
     #[test]

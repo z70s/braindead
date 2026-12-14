@@ -1,0 +1,35 @@
+{
+  "task": "Fix Parcel Shop gift checkout. With 100 coins, select two separate rows of 2 and 3 small parcels, leave a crate unchecked and send the order to a friend. Some parcels go missing and the sender gets the delivery. Even a single row of 5 costs 67 coins. The expected receipt is for 5 parcels at 68 coins, leaving 32 with the buyer and all 5 parcels with the friend. Combine only selected rows by item before checking limits and pricing. Each item with at least 5 units earns 10% off its own subtotal, with the discount rounded down to whole coins. Use catalog prices and the invoking player's wallet, regardless of client claims. Deliver once to the specified recipient, including self purchases, and keep receipts accurate. Preserve existing APIs and errors. Invalid requests, empty carts, unknown items, invalid counts, over-limit orders and insufficient funds must leave wallets, inventory and receipt numbering untouched.",
+  "query": "Fix missing parcels, incorrect bulk prices and gift delivery in cart checkout",
+  "notes": [
+    {
+      "title": "Cart selection survives sorting",
+      "text": "The cart UI assigns a stable key to each add action so two rows for the same parcel can be checked independently. PurchaseParcel accepts one count per catalog item.",
+      "path": "src/Cart.luau",
+      "kind": "rule"
+    },
+    {
+      "title": "Bulk savings on the receipt",
+      "text": "The shop displays savings in whole coins. A qualifying parcel type earns one coin for every complete ten coins of its subtotal. Other types in the basket qualify separately.",
+      "path": "src/Pricing.luau",
+      "kind": "rule"
+    },
+    {
+      "title": "Gift history and balances",
+      "text": "Support looks up gift purchases by the player who paid. The receipt balance belongs to that player even when a friend receives the order.",
+      "path": "src/ShopService.luau",
+      "kind": "rule"
+    },
+    {
+      "title": "Freight crate availability",
+      "text": "Freight crates stay visible to new players even though the starter wallet cannot cover the price. Each checkout allows at most one crate.",
+      "path": "src/ItemCatalog.luau",
+      "kind": "rule"
+    }
+  ],
+  "edits": [
+    { "path": "src/Cart.luau", "before": "items[row.itemId] or 0", "after": "items[lineId] or 0" },
+    { "path": "src/Pricing.luau", "before": "math.floor", "after": "math.round" },
+    { "path": "src/ShopService.luau", "before": "recipientId, quote.items", "after": "buyerId, quote.items" }
+  ]
+}

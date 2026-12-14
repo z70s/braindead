@@ -30,6 +30,12 @@ three bytes per unit, excluding transport overhead. Token counts are
 estimates. If `partial` is true, follow a relevant `next` hint. Use `context`
 for handoffs. Adding `--budget` to `context` requests a brief.
 
+Start with a distinctive symbol or a small window of 8–16 lines around a
+match. Expand it when you need more context, especially for stale notes.
+In [multi-file repair trials](../benchmarks/agents/RESULTS.md), focused
+reads reduced the cost of the workflow that started with `brief`. Local
+search with access to the same notes still used fewer tokens overall.
+
 ## Retrieve missing evidence
 
 These commands also work as MCP tool names and as `rbx braindead COMMAND`.

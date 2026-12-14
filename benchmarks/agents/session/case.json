@@ -1,0 +1,53 @@
+{
+  "task": "Players are losing progress around rejoins and server hand-offs since the last session refactor. Reproduction from the live reports: (1) A player sits on server A, which keeps heartbeating every 60 seconds; about two and a half minutes after joining, the same player is matched into server B, and B loads the profile even though A is still alive, so both servers think they own it. (2) A player leaves server A and immediately rejoins on server B (or B takes over after A crashed and its lock went stale); everything they earn on B afterwards never reaches the save, although autosaves report no errors on A and B fails them silently or with an ordering complaint. (3) A player leaves and rejoins the same server within a few seconds while an autosave from the previous visit is still queued; that queued autosave lands after the rejoin and overwrites the save with the old visit's data, and the new visit's later saves are then lost. Acceptance: a session that keeps heartbeating cannot be taken by another server, and a lock only expires a full lock TTL after its last heartbeat; a server that takes over or receives a rejoin continues the saved history so its saves and its final save on leave are stored; any save from a session that no longer owns the record (an old server, or an earlier visit on the same server) is refused as a lost session and never touches stored data, while the current session keeps working; retries after a request that committed but timed out must still count as one successful save or release, throttled requests back off and an outage reports the store as unavailable without losing earlier progress; defaults are still filled in for old records. The project check must pass.",
+  "query": "players lose progress after rejoin or server hand-off, stale autosave and session lock",
+  "notes": [
+    {
+      "title": "Session locks are refreshed by heartbeat",
+      "text": "Decision: a player record carries one session lock owned by a single server session. The owning server refreshes it with a heartbeat at least every 60 seconds, and other servers may only take the record over once the lock has gone a full TTL without a refresh. Claim time is kept for diagnostics only.",
+      "path": "src/SessionLock.luau",
+      "kind": "rule"
+    },
+    {
+      "title": "Ownership is per session, not per server",
+      "text": "Rule: every load starts a new session id, also on the same server. Write permission for saves is decided by the session id in the lock, because a player can leave and rejoin the same server while work from the previous visit is still pending.",
+      "path": "src/SaveGuard.luau",
+      "kind": "rule"
+    },
+    {
+      "title": "Save sequences continue across sessions",
+      "text": "Decision: each record stores a monotonically increasing save sequence and the session that wrote it. A loading session continues from the stored sequence so its saves stay ordered after the previous owner's; a repeat of the writer's own sequence is treated as already applied, which keeps retries idempotent.",
+      "path": "src/SessionManager.luau",
+      "kind": "rule"
+    },
+    {
+      "title": "Backoff policy for store requests",
+      "text": "All store requests go through the shared retry helper with three attempts and doubling backoff starting at one second, capped at eight seconds. Do not add per-call retry loops elsewhere.",
+      "path": "src/Retry.luau",
+      "kind": "rule"
+    },
+    {
+      "title": "Defaults are reconciled on load only",
+      "text": "Missing fields in old records are filled from the defaults when a session loads; saves write the snapshot as-is and never reconcile again.",
+      "path": "src/PlayerData.luau",
+      "kind": "rule"
+    }
+  ],
+  "edits": [
+    {
+      "path": "src/SessionLock.luau",
+      "before": "return now - lock.heartbeatAt >= SessionLock.TTL",
+      "after": "return now - lock.claimedAt >= SessionLock.TTL"
+    },
+    {
+      "path": "src/SaveGuard.luau",
+      "before": "if lock == nil or lock.sessionId ~= save.sessionId then",
+      "after": "if lock == nil or lock.serverId ~= save.serverId then"
+    },
+    {
+      "path": "src/SessionManager.luau",
+      "before": "sequence = record.sequence,",
+      "after": "sequence = 0,"
+    }
+  ]
+}
