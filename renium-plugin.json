@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "braindead",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Remember decisions, fixes and playtests across Roblox development sessions.",
   "executable": {
     "windows": ["braindead.exe", "plugin"],
@@ -148,6 +148,14 @@
       "description": "Check for conflicting advice, duplicates, stale files and broken links.",
       "arguments": [
         {"name": "scope", "type": "string", "description": "Restrict review to global, project or private."}
+      ]
+    },
+    "timeline": {
+      "description": "Inspect private trace events in this game with possible Luau sources.",
+      "arguments": [
+        {"name": "query", "type": "string", "description": "Filter by name, side, kind or run."},
+        {"name": "limit", "type": "integer", "description": "Up to 500. Use zero for counts."},
+        {"name": "offset", "type": "integer", "description": "Zero-based result offset."}
       ]
     },
     "doctor": {

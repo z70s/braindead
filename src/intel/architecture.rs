@@ -11,7 +11,7 @@ struct Params {
     limit: usize,
 }
 
-fn decode(encoded: &str) -> Result<String> {
+pub(crate) fn decode(encoded: &str) -> Result<String> {
     let mut bytes = encoded.bytes();
     let mut out = Vec::with_capacity(encoded.len());
     while let Some(c) = bytes.next() {

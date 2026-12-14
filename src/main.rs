@@ -5,6 +5,7 @@ mod playtest;
 mod plugin;
 mod recall;
 mod review;
+mod runtime;
 mod store;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -99,6 +100,20 @@ fn dispatch(root: &Path, command: &str, args: Value) -> Result<Value> {
             intel::dispatch(&store, command, &input)
         }
         "context" if input.budget.is_some() => intel::dispatch(&store, "brief", &input),
+        "trace" => runtime::ingest(
+            &store.auxiliary("runtime")?,
+            input.report.as_ref().context("Provide a trace report")?,
+        ),
+        "timeline" => {
+            let limit = input.limit.unwrap_or(12);
+
+            intel::observations::timeline(
+                &store,
+                input.query.as_deref(),
+                limit,
+                input.offset.unwrap_or_default(),
+            )
+        }
         "learn" => playtest::learn(
             &store,
             input.report.context("Provide a Renium test report")?,
@@ -167,10 +182,22 @@ fn cli() -> Command {
                         .value_parser(["project", "private", "global"]),
                 ),
         )
+        .subcommand(
+            Command::new("trace")
+                .about("Import a JSON trace or Renium report from stdin into private storage"),
+        )
+        .subcommand(
+            Command::new("trace-module")
+                .about("Write the optional Luau instrumentation module to stdout"),
+        )
         .subcommand(Command::new("learn").about("Read a Renium test report as JSON from stdin"))
         .subcommand(
             Command::new("test")
                 .about("Run rbx test and learn from its result")
+                .arg(flag(
+                    "trace",
+                    "Collect optional Braindead trace exports from the server and first client",
+                ))
                 .arg(Arg::new("verify").long("verify").value_name("ID").help(
                     "Vote helpful for this memory only when the targeted Renium check passes",
                 ))
@@ -251,6 +278,7 @@ fn install_guides(root: &Path) -> Result<()> {
         include_str!("../tests/fixtures/agent-v010.md"),
         include_str!("../tests/fixtures/agent-v020.md"),
         include_str!("../tests/fixtures/agent-v030.md"),
+        include_str!("../tests/fixtures/agent-v040.md"),
     ];
     let mut pending = Vec::new();
     for name in ["AGENTS.md", "CLAUDE.md"] {
@@ -305,6 +333,15 @@ fn execute() -> Result<ExitCode> {
         .get_one::<PathBuf>("root")
         .cloned()
         .unwrap_or(std::env::current_dir()?);
+    if name == "trace-module" {
+        let module = include_str!("../instrumentation/Trace.luau");
+        if args.get_flag("json") {
+            println!("{}", json!({"module":module}));
+        } else {
+            print!("{module}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     if name == "dashboard" {
         dashboard::run(
             &Store::open(&root, false)?,
@@ -322,6 +359,7 @@ fn execute() -> Result<ExitCode> {
         return playtest::run(
             &Store::open(&root, false)?,
             &flags,
+            sub.get_flag("trace"),
             sub.get_one::<String>("verify").map(String::as_str),
         );
     }
@@ -335,7 +373,7 @@ fn execute() -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let mut input = json!({});
-    if name == "learn" {
+    if matches!(name, "learn" | "trace") {
         use std::io::Read;
         const MAX_REPORT: u64 = 8 * 1024 * 1024;
         let mut bytes = Vec::new();

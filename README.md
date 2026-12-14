@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/z70s/braindead/releases/tag/v0.4.0"><strong>Download 0.4.0</strong></a> ·
+  <a href="https://github.com/z70s/braindead/releases/tag/v0.5.0"><strong>Download 0.5.0</strong></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#try-parcel-shop">Example game</a> ·
   <a href="#mcp">MCP</a> ·
@@ -19,7 +19,7 @@ One executable runs locally on **Windows, macOS and Linux**. Use it from the ter
 
 ## Quick start
 
-Download [the archive for your platform](#platforms) and compare its SHA-256 digest with the matching line in [SHA256SUMS](https://github.com/z70s/braindead/releases/download/v0.4.0/SHA256SUMS). Use `Get-FileHash` on Windows, `shasum -a 256` on macOS or `sha256sum` on Linux. Extract all six files together and add the folder to your PATH.
+Download [the archive for your platform](#platforms) and compare its SHA-256 digest with the matching line in [SHA256SUMS](https://github.com/z70s/braindead/releases/download/v0.5.0/SHA256SUMS). Use `Get-FileHash` on Windows, `shasum -a 256` on macOS or `sha256sum` on Linux. Extract all six files together and add the folder to your PATH.
 
 Open a terminal in your game folder and start with a concrete question.
 
@@ -117,7 +117,7 @@ braindead context --query "CharacterAdded"
 
 ## MCP
 
-`braindead mcp` exposes **17 tools** over stdio. Point your client at the executable and the game you want to work on. Initialize the game first for code analysis and project or private memories. A client that launches in the correct game directory can use `["mcp"]` as the arguments.
+`braindead mcp` exposes **19 tools** over stdio. Point your client at the executable and the game you want to work on. Initialize the game first for code analysis and project or private memories. A client that launches in the correct game directory can use `["mcp"]` as the arguments.
 
 ```json
 {
@@ -156,6 +156,7 @@ Use absolute paths and quote paths containing spaces. On Windows, use `braindead
 | Find and check memories | `search`, `get`, `review` |
 | Write and connect memories | `save`, `update`, `feedback`, `link`, `unlink` |
 | Import a completed playtest | `learn` with a JSON object in `report` |
+| Inspect runtime evidence | `trace` with a JSON object in `report`, `timeline` |
 
 An absent ID returns `isError: true` with `structuredContent.code` set to `not_found`. Search the current game again before updating. MCP cannot delete memories, run a playtest or execute shell commands. Your agent chooses when to call the tools.
 
@@ -164,7 +165,7 @@ An absent ID returns `isError: true` with `structuredContent.code` set to `not_f
 Keep `renium-plugin.json`, `AGENTS.md` and the executable together. Install the extracted folder with [Renium](https://github.com/Superwheat/renium). Substitute your actual folder name.
 
 ```sh
-rbx plugin install ./braindead-0.4.0-windows-x64
+rbx plugin install ./braindead-0.5.0-windows-x64
 rbx plugin info braindead
 cd path/to/my-game
 rbx braindead init
@@ -181,6 +182,25 @@ For a real playtest, `braindead test -- --players 2` calls `rbx test`. It requir
 
 Both workflows store a sanitized **private** summary. Recognized errors may also produce predefined **global** hints marked as inferred. Verify them before reuse. Raw console output stays out of memory, though the wrapper forwards it to your terminal. [Playtest workflow and limitations](docs/playtest.md)
 
+## Trace a playtest
+
+A static graph can show that `ShopClient` calls `PurchaseParcel`. To find out whether the client actually made the call during a particular test, record it.
+
+1. Get the recorder with `braindead trace-module` and add `Trace.luau` to your game as a ModuleScript.
+2. Require it in each runtime you want to observe. Call `Trace.start()` and instrument just the calls or state changes you care about. For a RemoteFunction, `Trace.invokeServer(remote, ...)` records the invocation and its outcome.
+3. Include the exported trace in a playtest report. Follow the [runtime guide](docs/runtime.md) for recording options and limits.
+
+Inspect an existing report offline from a POSIX shell.
+
+```sh
+braindead trace < report.json
+braindead timeline --query PurchaseParcel
+```
+
+In PowerShell, import with `Get-Content -Raw report.json | braindead trace`. For an authorized live run, `braindead test --trace -- …` passes your test options to Renium. A missing event can mean the call was never instrumented or the buffer filled up.
+
+The local timeline belongs to this game. It stores sanitized event metadata and leaves out remote arguments, return values and property values. Choose neutral labels, since a name can still reveal personal data.
+
 ## Privacy and trust
 
 - Commit only project notes suitable for everyone with repository access. Never save credentials, player data or session transcripts.
@@ -192,12 +212,12 @@ Both workflows store a sanitized **private** summary. Recognized errors may also
 
 | Download | Target |
 | --- | --- |
-| [Windows x64](https://github.com/z70s/braindead/releases/download/v0.4.0/braindead-0.4.0-windows-x64.zip) | `x86_64-pc-windows-msvc`, static CRT |
-| [macOS Apple silicon](https://github.com/z70s/braindead/releases/download/v0.4.0/braindead-0.4.0-macos-arm64.tar.gz) | `aarch64-apple-darwin` |
-| [macOS Intel](https://github.com/z70s/braindead/releases/download/v0.4.0/braindead-0.4.0-macos-x64.tar.gz) | `x86_64-apple-darwin`, cross-compiled without an Intel Mac test run in CI |
-| [Linux x64](https://github.com/z70s/braindead/releases/download/v0.4.0/braindead-0.4.0-linux-x64.tar.gz) | `x86_64-unknown-linux-musl`, static |
+| [Windows x64](https://github.com/z70s/braindead/releases/download/v0.5.0/braindead-0.5.0-windows-x64.zip) | `x86_64-pc-windows-msvc`, static CRT |
+| [macOS Apple silicon](https://github.com/z70s/braindead/releases/download/v0.5.0/braindead-0.5.0-macos-arm64.tar.gz) | `aarch64-apple-darwin` |
+| [macOS Intel](https://github.com/z70s/braindead/releases/download/v0.5.0/braindead-0.5.0-macos-x64.tar.gz) | `x86_64-apple-darwin`, cross-compiled without an Intel Mac test run in CI |
+| [Linux x64](https://github.com/z70s/braindead/releases/download/v0.5.0/braindead-0.5.0-linux-x64.tar.gz) | `x86_64-unknown-linux-musl`, static |
 
-Each [release](https://github.com/z70s/braindead/releases) contains the executable, `renium-plugin.json`, `AGENTS.md`, `README.md`, `LICENSE` and `THIRD_PARTY_NOTICES.txt`. Reading an extracted archive? Open the [online guide for 0.4.0](https://github.com/z70s/braindead/blob/v0.4.0/README.md) for diagrams, examples and documentation links.
+Each [release](https://github.com/z70s/braindead/releases) contains the executable, `renium-plugin.json`, `AGENTS.md`, `README.md`, `LICENSE` and `THIRD_PARTY_NOTICES.txt`. Reading an extracted archive? Open the [online guide for 0.5.0](https://github.com/z70s/braindead/blob/v0.5.0/README.md) for diagrams, examples and documentation links.
 
 <details>
 <summary>Build from source or upgrade an existing installation</summary>

@@ -1,0 +1,14 @@
+{
+  "clientResult": "{\"dropped\":0,\"events\":[[1,1765700000136,\"r\",\"BuyItem\",\"fire\",{\"d\":\"c2s\",\"n\":2,\"via\":\"RemoteEvent\"}],[2,1765700000146,\"r\",\"ShopQuery\",\"invoke\",{\"d\":\"c2s\",\"n\":3,\"via\":\"RemoteFunction\"}],[3,1765700000157,\"r\",\"ShopQuery\",\"return\",{\"d\":\"c2s\",\"n\":3,\"via\":\"RemoteFunction\"}],[4,1765700000167,\"r\",\"ShopQuery\",\"invoke\",{\"d\":\"c2s\",\"n\":0,\"via\":\"RemoteFunction\"}],[5,1765700000178,\"r\",\"ShopQuery\",\"error\",{\"d\":\"c2s\",\"via\":\"RemoteFunction\"}]],\"format\":\"braindead.trace\",\"more\":false,\"next\":5,\"side\":\"client\",\"v\":1}",
+  "console": [
+    {
+      "level": "output",
+      "message": "[braindead.trace] {\"events\":[[1,1765700000010,\"m\",\"Round\",\"begin\"]],\"format\":\"braindead.trace\",\"side\":\"server\",\"v\":1}"
+    }
+  ],
+  "ok": true,
+  "result": "{\"dropped\":0,\"events\":[[9,1765700000094,\"m\",\"Round\",\"begin\"],[10,1765700000104,\"r\",\"BuyItem\",\"receive\",{\"d\":\"c2s\",\"n\":2,\"via\":\"RemoteEvent\"}],[11,1765700000115,\"s\",\"Door\",\"attribute\",{\"p\":\"Locked\",\"vt\":\"boolean\"}],[12,1765700000125,\"m\",\"Round\",\"end\"]],\"format\":\"braindead.trace\",\"more\":false,\"next\":12,\"side\":\"server\",\"v\":1}",
+  "until": {
+    "ok": true
+  }
+}

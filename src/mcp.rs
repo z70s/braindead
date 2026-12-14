@@ -327,6 +327,18 @@ impl Memory {
         self.run("review", args).await
     }
 
+    /// Import a trace or a Renium report for the current game. Private, never executed.
+    #[tool(annotations(read_only_hint = false, destructive_hint = false))]
+    async fn trace(&self, args: Parameters<Learn>) -> Result<CallToolResult, String> {
+        self.run("trace", args).await
+    }
+
+    /// Find private runtime events and compare them with indexed Luau.
+    #[tool(annotations(read_only_hint = true))]
+    async fn timeline(&self, args: Parameters<Audit>) -> Result<CallToolResult, String> {
+        self.run("timeline", args).await
+    }
+
     /// Learn from an existing Renium test result. This tool never runs a test or opens Studio.
     #[tool(annotations(read_only_hint = false, destructive_hint = false))]
     async fn learn(&self, args: Parameters<Learn>) -> Result<CallToolResult, String> {

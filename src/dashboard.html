@@ -263,8 +263,8 @@ dialog h2 { font-size:18px; font-weight:650; letter-spacing:-.025em }
 .arch-label { font:600 10px var(--mono); fill:var(--muted); letter-spacing:1px }
 .legends { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:10px 14px; border-top:1px solid var(--rule); background:var(--sheet); color:var(--muted); font-size:11.5px }
 .legends span { display:inline-flex; align-items:center; gap:6px }
-.legends span::before { content:""; border-top:2px solid var(--blue); width:21px }
-.legends span+span::before { border-top:2px dashed var(--amber) }
+.legends span:nth-child(-n+2)::before { content:""; border-top:2px solid var(--blue); width:21px }
+.legends span:nth-child(2)::before { border-top:2px dashed var(--amber) }
 .map { margin:7px 0 13px; overflow:hidden }
 .map-surface { overflow:auto; max-height:clamp(300px,44vh,540px) }
 .map-surface .empty { min-height:200px }
@@ -386,6 +386,49 @@ dialog h2 { font-size:18px; font-weight:650; letter-spacing:-.025em }
  .k-knowledge { --kc:#75d8f6; --kt:#143a4a }
 }
 @media (prefers-reduced-motion:reduce) { * { transition:none!important; scroll-behavior:auto!important } }
+/* Private runtime timeline */
+#timeline-summary { color:var(--muted); font-size:12px; padding-left:13px; border-left:1px solid var(--edge) }
+#timeline .split { grid-template-columns:minmax(355px,46%) minmax(0,1fr) }
+#timeline .tools { flex-wrap:wrap }
+#timeline .tools select { height:39px; padding:0 10px; font-size:13px; border-radius:8px; background:var(--sheet); border:1px solid var(--edge) }
+#timeline .tools .search { min-width:155px }
+#trace-controls { display:flex; gap:7px; align-items:center }
+#trace-list { overflow:auto; min-height:0; flex:1 }
+.trace-run { display:flex; align-items:center; gap:9px; position:sticky; top:0; z-index:1; min-height:39px; padding:8px 18px; border-bottom:1px solid var(--rule); background:var(--soft) }
+.trace-run .mono { color:var(--muted); font-size:11px }
+.trace-event { display:grid; grid-template-columns:66px 24px minmax(0,1fr) auto; align-items:center; gap:8px; text-align:left; width:100%; min-height:73px; padding:11px 18px; border-bottom:1px solid var(--rule) }
+.trace-event:hover { background:var(--soft) }
+.trace-event[aria-current=true] { box-shadow:inset 3px 0 var(--blue); background:var(--wash) }
+.trace-time { text-align:right; color:var(--muted); font-size:11px }
+.trace-event .mono { font-size:11px }
+.trace-dot { display:flex; position:relative; height:100%; align-items:center; justify-content:center }
+.trace-dot::before { content:""; position:absolute; border-left:1px solid var(--edge); top:-12px; bottom:-12px; left:50% }
+.trace-dot::after { content:""; z-index:0; width:8px; height:8px; border-radius:50%; background:var(--blue); box-shadow:0 0 0 4px var(--sheet) }
+.trace-dot.state::after { background:var(--green); border-radius:2px }
+.trace-dot.marker::after { background:var(--amber); border-radius:1px; transform:rotate(45deg) }
+.trace-event .cut { display:block; font-size:14px; font-weight:580 }
+.trace-event .subtle { display:block; margin-top:4px; font-size:12px; overflow-wrap:anywhere }
+.trace-foot { display:flex; gap:9px; align-items:center; justify-content:center; padding:16px; flex-wrap:wrap }
+.trace-section { margin:22px 0 12px }
+.trace-flow { display:flex; gap:14px; align-items:center; margin:15px 0; padding:18px; border:1px solid var(--rule); border-radius:12px; background:var(--soft) }
+.trace-flow .route { display:flex; align-items:center; flex:1; color:var(--blue-text); gap:4px }
+.trace-flow .route::before { content:""; flex:1; border-top:1px dashed currentColor }
+.trace-flow strong { font-weight:600 }
+#trace-detail h2 { overflow-wrap:anywhere; margin:14px 0 }
+#trace-detail .banner { margin:10px 0 }
+#trace-detail .hint { margin:9px 0 }
+@media (max-width:980px) {
+  #timeline .split { grid-template-columns:minmax(316px,44%) minmax(0,1fr) }
+  .trace-event { grid-template-columns:54px 15px minmax(0,1fr) auto; padding:10px 12px; gap:7px }
+}
+@media (max-width:730px) {
+  #timeline-summary { display:none }
+  #timeline .split { display:flex }
+  #timeline .tools .search { flex-basis:100% }
+  #trace-controls { width:100% }
+  #trace-controls select { flex:1; padding-inline:5px }
+  body.show-event #trace-detail { display:block; position:fixed; inset:0; background:var(--sheet); z-index:5; overscroll-behavior:contain }
+}
 </style>
 </head>
 <body>
@@ -401,12 +444,21 @@ dialog h2 { font-size:18px; font-weight:650; letter-spacing:-.025em }
     <nav id="navigation" class="navigation" aria-label="Workspace views">
       <button class="nav-item" id="nav-memory" data-icon="memory" aria-current="page">Memory</button>
       <button class="nav-item" id="nav-architecture" hidden data-icon="architecture">Architecture</button>
+      <button class="nav-item" id="nav-timeline" hidden data-icon="timeline">Timeline</button>
     </nav>
     <div class="side-content" id="side-memory">
       <div class="group"><h3>Scope</h3><div class="facets" id="f-scope"></div></div>
       <div class="group"><h3>Kind</h3><div class="facets" id="f-kind"></div></div>
     </div>
     <div class="side-content" id="side-architecture" hidden></div>
+    <div class="side-content" id="side-timeline" hidden>
+      <div class="side-info"><div class="caption">Private traces</div><div class="big" id="trace-runs-count"></div>
+        <p>Events are grouped by run. Times start at the first event in each run.</p>
+        <div class="caption">Search tips</div>
+        <p>Combine up to eight terms to narrow the results. Try <code>action:fire</code> or <code>name:PurchaseParcel</code>.</p>
+        <p>Only recorded calls, state changes and markers appear here.</p>
+      </div>
+    </div>
     <div class="footer"><div class="status" id="status">Local <span class="mono" id="version"></span></div>
       <button class="icon-btn" id="keys" data-icon="keyboard" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"></button>
     </div>
@@ -415,6 +467,7 @@ dialog h2 { font-size:18px; font-weight:650; letter-spacing:-.025em }
     <header>
       <button class="icon-btn mobile" id="show-nav" data-icon="menu" aria-label="Open navigation" aria-controls="rail" aria-expanded="false"></button>
       <h1 id="page-title">Memory</h1><span id="summary" aria-live="polite">Loading…</span><span id="arch-summary" hidden></span>
+      <span id="timeline-summary" aria-live="polite" hidden></span>
       <span class="grow"></span>
       <button class="btn" id="reload" data-icon="reload" title="Reload from disk (R)" aria-label="Reload"><span>Reload</span></button>
     </header>
@@ -470,6 +523,24 @@ dialog h2 { font-size:18px; font-weight:650; letter-spacing:-.025em }
         <section id="arch-main" aria-live="polite" aria-label="File details"></section>
       </div>
     </section>
+    <section class="area" id="timeline" hidden aria-label="Runtime timeline">
+      <div class="tools">
+        <label class="search" for="trace-q" data-icon="search">
+          <span class="sr">Search recorded events</span><input id="trace-q" type="search" placeholder="Search events, actions or properties" autocomplete="off" spellcheck="false">
+          <button type="button" class="icon-btn" id="clear-trace" aria-label="Clear timeline search" data-icon="x" hidden></button><kbd>/</kbd>
+        </label>
+        <div id="trace-controls">
+          <select id="trace-run" aria-label="Run"><option value="">All runs</option></select>
+          <select id="trace-side" aria-label="Runtime"><option value="">Both sides</option><option value="client">Client</option><option value="server">Server</option></select>
+          <select id="trace-kind" aria-label="Event type"><option value="">All events</option><option value="remote">Remote</option><option value="state">State</option><option value="marker">Marker</option></select>
+          <button id="trace-reset" class="icon-btn" title="Reset timeline filters" aria-label="Reset timeline filters" data-icon="x" hidden></button>
+        </div>
+      </div>
+      <div class="split">
+        <section class="list" id="trace-pane" aria-label="Recorded events"><div id="trace-list"></div></section>
+        <section class="detail" id="trace-detail" aria-live="polite" aria-label="Event evidence"></section>
+      </div>
+    </section>
   </main>
 </div>
 <dialog id="shortcuts" aria-labelledby="keys-heading">
@@ -497,6 +568,7 @@ dialog h2 { font-size:18px; font-weight:650; letter-spacing:-.025em }
   const paths = {
     memory:"M3 7l9-4 9 4-9 4z M3 12l9 4 9-4 M3 17l9 4 9-4",
     architecture:"M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4 M6 16v-4h12v4",
+    timeline:"M5 5h14 M5 12h14 M5 19h14 M9 3v4 M15 10v4 M11 17v4",
     menu:"M3 6h18M3 12h18M3 18h18", x:"M6 6l12 12M6 18L18 6", copy:"M8 8h12v12H8z M16 5V3H4v13h1",
     reload:"M20 5v6h-6 M20 11a8 8 0 1 0-2 7", search:"M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6",
     cube:"M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5",
@@ -630,6 +702,8 @@ dialog h2 { font-size:18px; font-weight:650; letter-spacing:-.025em }
       if(id!==st.request || st.editing) return;
       st.data=data; st.error=null; st.entries=data.entries;
       $("nav-architecture").hidden=!architectureAllowed();
+      $("nav-timeline").hidden=!timelineAllowed();
+      if(!timelineAllowed()&&st.active==="timeline")navigate("memory");
       if(!architectureAllowed()&&st.active==="architecture")navigate("memory");
       st.byId=new Map(st.entries.map(e=>[e.id,e]));
       st.incoming=new Map();
@@ -937,9 +1011,12 @@ dialog h2 { font-size:18px; font-weight:650; letter-spacing:-.025em }
   function syncPanels() {
     const memory=st.active==="memory"&&st.byId.has(st.selected);
     const architecture=st.active==="architecture"&&Boolean(arc.selected);
+    const timeline=st.active==="timeline"&&trace.selected!==null;
+    document.body.classList.toggle("show-event",timeline);
+    $("trace-pane").inert=$("timeline").querySelector(".tools").inert=small.matches&&timeline;
     document.body.classList.toggle("show-detail",memory);
     document.body.classList.toggle("show-file",architecture);
-    $("main").querySelector("header").inert=small.matches&&(memory||architecture);
+    $("main").querySelector("header").inert=small.matches&&(memory||architecture||timeline);
     $("list-pane").inert=$("memory").querySelector(".tools").inert=small.matches&&memory;
     $("file-pane").inert=$("architecture").querySelector(".tools").inert=small.matches&&architecture;
   }
@@ -1208,11 +1285,171 @@ dialog h2 { font-size:18px; font-weight:650; letter-spacing:-.025em }
     showTab(arc.tab);
   }
 
+  // A trace belongs to this project and stays local. Run clocks start independently.
+  const trace={events:[],runs:[],selected:null,next:null,query:"",request:0,controller:null};
+  const timelineAllowed=()=>Boolean(st.data?.ready&&(!st.data.scope||st.data.scope==="private"));
+  const runtimeFilters=["run","side","kind"];
+  function traceQuery() {
+    return [$("trace-q").value.trim(),...runtimeFilters.map(key=>{
+      const value=$("trace-"+key).value;
+      return value?key+":"+value:"";
+    })].filter(Boolean).join(" ");
+  }
+  function resetTrace(query="") {
+    $("trace-q").value=query;
+    for(const key of runtimeFilters)$("trace-"+key).value="";
+    loadTrace();
+  }
+  function tracePath(path) {
+    return architectureAllowed()?h("button",{class:"inline mono",onclick:()=>openPath(path)},path):h("code",{},path);
+  }
+  function staticEvidence(graph) {
+    if(!graph)return null;
+    const sources=listOf(graph.sources),partners=listOf(graph.partners);
+    return h("section",{},
+      h("div",{class:"row trace-section"},h("strong",{class:"grow"},"Source evidence"),pill(sideName(graph.status),graph.status==="matched"?"fresh":"uncertain")),
+      h("p",{class:"hint"},"Inferred from the current Luau index. A trace does not identify the exact line that ran."),
+      graph.note?h("p",{class:"hint"},graph.note):null,
+      sources.map(site=>h("div",{class:"arch-row"},icon("code"),h("div",{class:"grow"},tracePath(site.path),
+        muted([site.side,site.class,site.action,site.match].filter(Boolean).join(" · ")),site.instance?h("code",{},site.instance):null),lineLabel(site))),
+      graph.more?h("p",{class:"hint"},graph.more+" more possible source locations."):null,
+      partners.length?h("h3",{class:"section-title trace-section"},"Possible counterparts"):null,
+      partners.map(p=>h("div",{class:"arch-row"},icon("network"),h("div",{class:"grow"},tracePath(p.path)),strength(p))));
+  }
+  function renderEvent() {
+    const detail=$("trace-detail"),event=trace.events[trace.selected];
+    syncPanels();
+    if(!event) {
+      detail.replaceChildren(empty("Inspect an event","Select a recorded event to view the trace and possible source locations."));
+      return;
+    }
+    const run=trace.runs.find(r=>r.run===event.run);
+    const field=(label,value)=>value==null?null:[h("dt",{},label),h("dd",{},value)];
+    const flow=event.dir==="c2s"?["Client","Server"]:event.dir==="s2c"?["Server","Client"]:null;
+    const back=btn("Events","back",()=>chooseEvent(null),"btn ghost back");
+    detail.replaceChildren(h("article",{class:"detail-inner"},
+      h("div",{class:"crumbs"},back,h("span",{class:"caption"},"Run "+event.run+" · "+event.ms+" ms"),h("span",{class:"grow"}),
+        btn("Close event","x",()=>chooseEvent(null),"icon-btn desk-only")),
+      h("div",{class:"row wrap"},pill(cap(event.kind),"blue"),pill(cap(event.side)),muted(event.action)),
+      h("h2",{},event.name),
+      flow?h("div",{class:"trace-flow"},h("strong",{},flow[0]),h("span",{class:"route"},icon("arrow")),h("strong",{},flow[1]),event.via?pill(event.via):null):null,
+      h("div",{class:"row wrap trace-section"},h("strong",{class:"grow"},"Recorded event"),
+        btn("Find this name","search",()=>resetTrace("name:"+event.name),"btn compact")),
+      h("dl",{class:"meta"},
+        field("Elapsed",event.ms+" ms"),field("Sequence",event.seq),field("Action",event.action),
+        field("Arguments",event.argc),field("Property",event.prop),field("Value type",event.vt)),
+      staticEvidence(event.graph),
+      run?h("section",{},h("h3",{class:"section-title trace-section"},"Run "+run.run+" · Import details"),
+        h("dl",{class:"meta"},field("Imported",fullDate(run.importedAt)),field("Duration",run.spanMs+" ms"),
+          field("Recorded",plural(run.events,"event")),field("Reported drops",run.reportedDropped),
+          field("Payload",run.sources?.payload),field("Console",run.sources?.console)),
+        warnings(run.warnings),h("p",{class:"hint"},"Clock differences can affect the order of client and server events.")):null));
+    detail.scrollTop=0;
+    if(small.matches)back.focus({preventScroll:true});
+  }
+  function chooseEvent(id) {
+    const list=$("trace-list"),before=list.querySelector('[aria-current="true"]');
+    before?.setAttribute("aria-current","false");
+    trace.selected=id;
+    const current=id==null?null:list.querySelector('[data-event="'+id+'"]');
+    current?.setAttribute("aria-current","true");
+    renderEvent();
+    if(current&&!small.matches)current.scrollIntoView({block:"nearest"});
+    if(!current&&small.matches)before?.focus({preventScroll:true});
+  }
+  function eventRows(events,offset) {
+    const frag=document.createDocumentFragment();
+    let lastRun=trace.events[offset-1]?.run;
+    events.forEach((event,i)=>{
+      const id=String(offset+i);
+      if(lastRun!==event.run) {
+        const run=trace.runs.find(r=>r.run===event.run);
+        frag.append(h("div",{class:"trace-run"},h("span",{class:"caption grow"},"Run "+event.run),
+          run?.reportedDropped?pill(run.reportedDropped+" dropped","stale"):null,
+          run?h("span",{class:"mono"},fullDate(run.importedAt)):null));
+        lastRun=event.run;
+      }
+      const elapsed=event.ms<1000?event.ms+" ms":(event.ms/1000).toFixed(2)+" s";
+      frag.append(h("button",{class:"trace-event","aria-current":String(trace.selected===id),"data-event":id,onclick:()=>chooseEvent(id)},
+        h("span",{class:"trace-time mono",title:event.ms+" ms"},elapsed),
+        h("span",{class:"trace-dot "+event.kind,"aria-hidden":"true"}),
+        h("span",{class:"grow"},h("span",{class:"cut",title:event.name},event.name),
+          muted([cap(event.kind),event.action,event.prop].filter(Boolean).join(" · "))),
+        pill(cap(event.side),event.side==="server"?"blue":"fresh")));
+    });
+    return frag;
+  }
+  async function loadTrace(more=false) {
+    if(st.active!=="timeline"||!timelineAllowed())return;
+    clearTimeout(searchTimer);
+    const query=traceQuery();
+    if(query!==trace.query)more=false;
+    const offset=more?trace.next:0;
+    if(offset==null)return;
+    const list=$("trace-list"),id=++trace.request;
+    trace.controller?.abort();trace.controller=new AbortController();
+    trace.query=query;
+    $("trace-reset").hidden=!query;$("clear-trace").hidden=!$("trace-q").value;
+    if(!more) {
+      trace.selected=null;trace.events=[];trace.next=null;syncPanels();
+      list.replaceChildren(h("p",{class:"arch-intro"},"Reading events…"));
+      $("trace-detail").replaceChildren();
+      $("timeline-summary").textContent="Loading…";
+    } else list.querySelector(".trace-foot")?.remove();
+    list.setAttribute("aria-busy","true");
+    try {
+      const params=new URLSearchParams({limit:60,offset});
+      if(query)params.set("query",query);
+      const data=await request("api/timeline?"+params,{signal:trace.controller.signal});
+      if(id!==trace.request)return;
+      if(!Array.isArray(data.events)||!Array.isArray(data.runs)||data.offset!==offset)throw new Error("Unexpected timeline response.");
+      if(more&&JSON.stringify(data.runs)!==JSON.stringify(trace.runs)) {
+        toast("Runs changed. Refreshed the timeline.");return loadTrace();
+      }
+      trace.runs=data.runs;
+      trace.events.push(...data.events);
+      trace.next=Number.isInteger(data.nextOffset)&&data.nextOffset>offset?data.nextOffset:null;
+      $("timeline-summary").textContent=plural(data.total,"event");
+      $("trace-runs-count").textContent=plural(data.runs.length,"run");
+      if(!more) {
+        const runs=$("trace-run"),selected=runs.value;
+        runs.replaceChildren(h("option",{value:""},"All runs"),...data.runs.map(r=>h("option",{value:r.run},"Run "+r.run)));
+        if(selected&&data.runs.some(r=>String(r.run)===selected))runs.value=selected;
+        else if(selected){toast("This run is no longer available.");return loadTrace();}
+        list.replaceChildren();list.scrollTop=0;
+        const notices=warnings(data.warnings);
+        if(notices)list.append(notices);
+        if(!data.events.length) {
+          list.append(query?empty("No matching events","Try another term or choose a different run.",btn("Clear filters","x",()=>resetTrace())):
+            empty("No recorded events","Record a playtest with Trace.luau and import its report to see events here."));
+        }
+        if(!small.matches&&data.events.length)trace.selected="0";
+      }
+      list.append(eventRows(data.events,offset));
+      if(trace.events.length)list.append(h("div",{class:"trace-foot"},muted(trace.events.length+" of "+plural(data.total,"event")),
+        trace.next!==null?btn("Load more","down",()=>loadTrace(true),"btn compact"):null));
+      if(!more)renderEvent();
+    } catch(err) {
+      if(id!==trace.request)return;
+      if(!more){list.replaceChildren();$("timeline-summary").textContent="Unavailable";}
+      list.append(h("div",{class:"trace-foot"},errorBox("Could not load events. "+err.message,()=>loadTrace(more))));
+    } finally {if(id===trace.request)list.removeAttribute("aria-busy");}
+  }
+  $("trace-q").addEventListener("input",()=>{
+    clearTimeout(searchTimer);searchTimer=setTimeout(()=>loadTrace(),220);
+  });
+  for(const key of runtimeFilters)$("trace-"+key).addEventListener("change",()=>loadTrace());
+  $("clear-trace").addEventListener("click",()=>{$("trace-q").value="";loadTrace();$("trace-q").focus();});
+  $("trace-reset").addEventListener("click",()=>resetTrace());
+
   // Each workspace view owns its search, selection and refresh behavior.
   function architectureAllowed() {
     return Boolean(st.data?.ready&&(!st.data.scope||st.data.scope==="project"));
   }
   const views={
+    timeline:{title:"Timeline",summary:"timeline-summary",search:"trace-q",
+      enter:()=>loadTrace(),refresh:()=>loadTrace(),items:()=>trace.events.map((_,i)=>String(i)),
+      current:()=>trace.selected,open:chooseEvent,close:()=>chooseEvent(null)},
     memory:{title:"Memory",summary:"summary",search:"q",
       enter:()=>render(),refresh:()=>load(true),
       items:()=>shown().map(e=>e.id),current:()=>st.selected,open:id=>select(id),close:()=>select(null,false)},
@@ -1221,12 +1458,14 @@ dialog h2 { font-size:18px; font-weight:650; letter-spacing:-.025em }
       items:()=>listOf(arc.index?.nodes).map(n=>n.path),current:()=>arc.selected,open:path=>drill(path),close:backToFiles}
   };
   function navigate(name,auto=true) {
+    if(name==="timeline"&&!timelineAllowed())return false;
     if(name==="architecture"&&!architectureAllowed())return false;
     drawer(false);filters(false);
     if(name===st.active)return true;
     if(!canLeave())return false;
     clearTimeout(searchTimer);
     $("q").value=st.q;$("arch-q").value=arc.query;
+    trace.request++;trace.controller?.abort();
     arc.request++;arc.controller?.abort();
     $("arch-main").removeAttribute("aria-busy");$("arch-files").removeAttribute("aria-busy");
     st.active=name;
@@ -1313,7 +1552,8 @@ dialog h2 { font-size:18px; font-weight:650; letter-spacing:-.025em }
     if(active===field&&ev.key==="Enter") {
       ev.preventDefault();
       if(st.active==="memory")set({q:field.value});
-      else if(field.value.trim()!==arc.query){searchFiles(field.value);return;}
+      else if(st.active==="architecture"&&field.value.trim()!==arc.query){searchFiles(field.value);return;}
+      else if(st.active==="timeline"&&traceQuery()!==trace.query){loadTrace();return;}
       const first=view.items()[0];if(first){field.blur();view.open(first);}
       return;
     }

@@ -138,7 +138,8 @@ fn run_server(game: &Path, home: &Path, modern: bool, test: impl FnOnce(&mut Cal
     let tools = list["tools"].as_array().unwrap();
     let expected = [
         "context", "search", "save", "update", "get", "link", "unlink", "feedback", "review",
-        "learn", "index", "code", "graph", "source", "impact", "audit", "brief",
+        "learn", "index", "code", "graph", "source", "impact", "audit", "brief", "trace",
+        "timeline",
     ];
     assert_eq!(tools.len(), expected.len());
     for name in expected {

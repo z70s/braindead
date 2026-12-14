@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+- Record optional client and server instrumentation with the embedded Luau
+  module. Import an offline trace or capture exports during an authorized
+  Renium test.
+- Filter private timelines locally, follow possible static sources and see
+  runtime hints in focused briefs. Existing memory scopes remain unchanged.
+- Inspect events in the local dashboard. Trace data has separate bounded
+  storage. Rebuilding the index leaves runs and memories intact.
+
 ## 0.4.0
 
 - Trace direct and transitive dependencies with impact, inspect uncertain

@@ -135,6 +135,12 @@ try {
             ($brief | ConvertTo-Json -Depth 10) -notmatch 'Prices.luau') {
             throw 'Project intelligence did not match the selected game or budget.'
         }
+        $trace = '{"format":"braindead.trace","v":1,"side":"server","events":[[1,10,"m","Checkout","begin"]]}'
+        $trace | & $cli --root $first --json trace | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Trace import failed.' }
+        $events = Invoke-SmokeJson $rbx ($selected + @('timeline', '--query', 'Checkout', '--limit', '1'))
+        if ($events.total -ne 1 -or $events.events[0].graph.status -ne 'runtime_only') { throw 'Trace retrieval failed.' }
+        Write-Output 'Passed private offline trace import and timeline.'
         Write-Output 'Passed change impact, audit and budgeted context through Renium.'
     } finally {
         Pop-Location

@@ -163,7 +163,10 @@ impl Evidence {
         for field in ["console", "clientConsole"] {
             if let Some(lines) = report[field].as_array() {
                 for line in lines {
-                    if matches!(line["level"].as_str(), Some("error" | "MessageError")) {
+                    if ["type", "level"]
+                        .iter()
+                        .any(|key| matches!(line[*key].as_str(), Some("error" | "MessageError")))
+                    {
                         evidence.error(field, line);
                     }
                 }
@@ -278,7 +281,12 @@ fn renium(root: &Path) -> Result<PathBuf> {
     anyhow::bail!("Install a trusted rbx executable on PATH outside this game")
 }
 
-pub fn run(store: &Store, args: &[OsString], verify: Option<&str>) -> Result<ExitCode> {
+pub fn run(
+    store: &Store,
+    args: &[OsString],
+    trace: bool,
+    verify: Option<&str>,
+) -> Result<ExitCode> {
     ensure!(
         store.ready(),
         "Run braindead init before recording playtests"
@@ -294,6 +302,16 @@ pub fn run(store: &Store, args: &[OsString], verify: Option<&str>) -> Result<Exi
             "Only pass rbx test flags. Braindead selects the project and output mode."
         );
     }
+    let collect = trace && !args.iter().any(|a| a == "--help" || a == "-h");
+    if collect {
+        ensure!(
+            !args.iter().any(|arg| matches!(
+                arg.to_string_lossy().split('=').next(),
+                Some("--result" | "--client-result")
+            )),
+            "--trace supplies both result flags. Import your own report with braindead trace instead."
+        );
+    }
     let before = verify
         .map(|id| store.read(id))
         .transpose()
@@ -304,10 +322,17 @@ pub fn run(store: &Store, args: &[OsString], verify: Option<&str>) -> Result<Exi
             "Cannot verify a memory whose source changed or is unavailable. Recheck the file first."
         );
     }
-    let mut child = Command::new(renium(&store.root)?)
+    let mut command = Command::new(renium(&store.root)?);
+    command
         .current_dir(&store.root)
         .args(["--output-mode", "json", "test"])
-        .args(args)
+        .args(args);
+    if collect {
+        const EXPORT: &str =
+            "return shared.BraindeadTrace and shared.BraindeadTrace.export() or nil";
+        command.args(["--result", EXPORT, "--client-result", EXPORT]);
+    }
+    let mut child = command
         .stdout(Stdio::piped())
         .spawn()
         .context("Could not launch rbx test")?;
@@ -336,6 +361,19 @@ pub fn run(store: &Store, args: &[OsString], verify: Option<&str>) -> Result<Exi
     drop(output);
     let status = child.wait()?;
     if !args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        if collect {
+            let capture = || -> Result<Value> {
+                ensure!(report.len() <= MAX_REPORT, "Trace report exceeds 8 MiB");
+                crate::runtime::ingest(
+                    &store.auxiliary("runtime")?,
+                    &serde_json::from_slice(&report)?,
+                )
+            };
+            match capture() {
+                Ok(summary) => eprintln!("braindead trace: {summary}"),
+                Err(err) => eprintln!("braindead: could not import trace: {err}"),
+            }
+        }
         let mut evidence = if report.len() <= MAX_REPORT {
             serde_json::from_slice(&report)
                 .ok()

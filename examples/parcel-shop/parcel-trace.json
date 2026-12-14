@@ -1,0 +1,28 @@
+{
+  "ok": true,
+  "until": {
+    "ok": true
+  },
+  "result": "{\"format\":\"braindead.trace\",\"v\":1,\"side\":\"server\",\"dropped\":0,\"more\":false,\"next\":9,\"events\":[[1,1765700000000,\"m\",\"Shop\",\"ready\"],[2,1765700000003,\"s\",\"PurchaseParcel\",\"property\",{\"p\":\"Parent\",\"vt\":\"Instance\"}],[3,1765700000004,\"s\",\"ReceiptIssued\",\"property\",{\"p\":\"Parent\",\"vt\":\"Instance\"}],[4,1765700000210,\"r\",\"PurchaseParcel\",\"receive\",{\"d\":\"c2s\",\"via\":\"RemoteFunction\",\"n\":2}],[5,1765700000214,\"r\",\"ReceiptIssued\",\"fire\",{\"d\":\"s2c\",\"via\":\"RemoteEvent\",\"n\":1}],[6,1765700000215,\"r\",\"PurchaseParcel\",\"return\",{\"d\":\"c2s\",\"via\":\"RemoteFunction\",\"n\":1}],[7,1765700000260,\"r\",\"PurchaseParcel\",\"receive\",{\"d\":\"c2s\",\"via\":\"RemoteFunction\",\"n\":2}],[8,1765700000262,\"r\",\"PurchaseParcel\",\"return\",{\"d\":\"c2s\",\"via\":\"RemoteFunction\",\"n\":1}],[9,1765700000263,\"m\",\"Purchase\",\"insufficient_funds\"]]}",
+  "clientResult": "{\"format\":\"braindead.trace\",\"v\":1,\"side\":\"client\",\"dropped\":0,\"more\":false,\"next\":6,\"events\":[[1,1765700000205,\"r\",\"PurchaseParcel\",\"invoke\",{\"d\":\"c2s\",\"via\":\"RemoteFunction\",\"n\":2}],[2,1765700000215,\"r\",\"ReceiptIssued\",\"receive\",{\"d\":\"s2c\",\"via\":\"RemoteEvent\",\"n\":1}],[3,1765700000219,\"r\",\"PurchaseParcel\",\"return\",{\"d\":\"c2s\",\"via\":\"RemoteFunction\",\"n\":1}],[4,1765700000222,\"m\",\"Receipt\",\"R-0001\"],[5,1765700000255,\"r\",\"PurchaseParcel\",\"invoke\",{\"d\":\"c2s\",\"via\":\"RemoteFunction\",\"n\":2}],[6,1765700000265,\"r\",\"PurchaseParcel\",\"return\",{\"d\":\"c2s\",\"via\":\"RemoteFunction\",\"n\":1}]]}",
+  "console": [
+    {
+      "level": "output",
+      "message": "[braindead.trace] {\"format\":\"braindead.trace\",\"v\":1,\"side\":\"server\",\"events\":[[1,1765700000000,\"m\",\"Shop\",\"ready\"]]}"
+    },
+    {
+      "level": "output",
+      "message": "Shop ready with 3 items"
+    }
+  ],
+  "clientConsole": [
+    {
+      "level": "output",
+      "message": "Bought 1 x small_parcel for 15 coins"
+    },
+    {
+      "level": "warning",
+      "message": "Purchase of freight_crate failed: insufficient_funds"
+    }
+  ]
+}

@@ -6,6 +6,7 @@ pub mod graph;
 pub mod index;
 pub mod luau;
 pub mod mapping;
+pub mod observations;
 
 use crate::{
     Args,
@@ -195,6 +196,36 @@ pub fn dispatch(store: &Store, command: &str, args: &Args) -> Result<Value> {
     let output = match command {
         "brief" => {
             let edges = mapping::resolve(&store.root, &idx.files);
+            if matches!(args.scope.as_deref(), None | Some("private")) {
+                let hints = match observations::hints(store, &idx, args.query.as_deref(), 3) {
+                    Ok(h) => h,
+                    Err(_) => {
+                        idx.warnings
+                            .push("Runtime observations unavailable. Check timeline.".to_string());
+                        Vec::new()
+                    }
+                };
+                if !hints.is_empty() {
+                    let views: Vec<_> = hints
+                        .iter()
+                        .filter_map(|h| {
+                            Some(brief::Observation {
+                                reference: h["reference"].as_str()?,
+                                status: h["status"].as_str()?,
+                                summary: h["summary"].as_str()?,
+                            })
+                        })
+                        .collect();
+                    return brief::with_observations(
+                        store,
+                        &idx,
+                        &edges,
+                        args,
+                        args.budget.unwrap_or(900),
+                        &views,
+                    );
+                }
+            }
             return brief::run(store, &idx, &edges, args, args.budget.unwrap_or(900));
         }
         "impact" => {

@@ -22,6 +22,26 @@ const MAX_BODY: usize = 64 * 1024;
 const MAX_CONNECTIONS: usize = 32;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+fn timeline_params(params: &str) -> anyhow::Result<(Option<String>, usize, usize)> {
+    use crate::intel::architecture::decode;
+    let (mut query, mut limit, mut offset) = (None, None, None);
+    for pair in params.split('&').filter(|p| !p.is_empty()) {
+        let (key, value) = pair
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("Expected key=value"))?;
+        let value = decode(value)?;
+        match decode(key)?.as_str() {
+            "query" if query.is_none() && value.len() <= 1024 => query = Some(value),
+            "limit" if limit.is_none() => limit = Some(value.parse::<usize>()?),
+            "offset" if offset.is_none() => offset = Some(value.parse::<usize>()?),
+            _ => anyhow::bail!("Invalid or repeated parameter"),
+        }
+    }
+    let limit = limit.unwrap_or(50);
+    anyhow::ensure!((1..=100).contains(&limit), "Use limit 1..100");
+    Ok((query, limit, offset.unwrap_or_default()))
+}
+
 pub fn run(store: &Store, scope: Option<&str>) -> Result<()> {
     // Fail before listening when the scope is unknown or not initialized.
     store.all(scope)?;
@@ -328,6 +348,18 @@ impl<'a> Server<'a> {
             },
             ("GET", "/") => self.page(),
             ("GET", "/api/entries") => self.entries(),
+            ("GET", "/api/timeline") => {
+                if !matches!(self.scope, None | Some("private")) || !self.store.ready() {
+                    return Response::error(403, "Timeline requires a private game workspace");
+                }
+                let params = rest.split_once('?').map_or("", |(_, q)| q);
+                match timeline_params(params).and_then(|(q, limit, offset)| {
+                    crate::intel::observations::timeline(self.store, q.as_deref(), limit, offset)
+                }) {
+                    Ok(value) => Response::json(200, &value),
+                    Err(err) => Response::error(400, &err.to_string()),
+                }
+            }
             ("GET", "/api/architecture") => {
                 if !matches!(self.scope, None | Some("project")) || !self.store.ready() {
                     return Response::error(403, "Architecture requires an initialized project");
@@ -339,9 +371,10 @@ impl<'a> Server<'a> {
                 }
             }
             ("POST", "/api/update") => self.update(req),
-            (_, "" | "/" | "/api/entries" | "/api/update" | "/api/architecture") => {
-                Response::error(405, "Method not allowed")
-            }
+            (
+                _,
+                "" | "/" | "/api/entries" | "/api/update" | "/api/architecture" | "/api/timeline",
+            ) => Response::error(405, "Method not allowed"),
             _ => Response::error(404, "Not found"),
         }
     }

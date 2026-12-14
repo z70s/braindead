@@ -8,4 +8,5 @@
 - Rate a memory with `feedback` only after observing whether it helped. When a targeted test directly checks a fix, `braindead test --verify ID -- [rbx test flags]` can record a helpful vote for a passed wait. Avoid voting twice. Update existing notes when possible and link related entries within one scope.
 - Save reusable lessons as `knowledge`, `rule` or `fix` without a path. They stay local across games. Use `private` for personal game notes. Decisions, tasks, handoffs and file-linked notes default to Git-shared `project` storage. Include evidence and next steps.
 - Never store secrets, player data or transcripts. Keep private and global notes out of shared summaries.
+- For runtime questions, filter private timeline events. Use trace only with an authorized report. Instrumentation is partial. Never promote raw events or assume an absent event did not occur.
 <!-- /braindead:memory -->

@@ -421,6 +421,170 @@ fn bounds_requests() {
 }
 
 #[test]
+fn architecture_focus_is_bounded_and_exposes_only_project_titles() {
+    let game = Game::new();
+    let path = "Grüße #1.luau";
+    fs::write(game.root().join(path), "return 'SourceBodyMarker'\n").unwrap();
+    fs::write(
+        game.root().join("Pricing.luau"),
+        "return require(script.Parent['Grüße #1'])\n",
+    )
+    .unwrap();
+    fs::write(
+        game.root().join("Main.server.luau"),
+        "local price = require(script.Parent.Pricing)\n",
+    )
+    .unwrap();
+    let note = |scope: &str, title: &str| {
+        game.run(&[
+            "save",
+            "--kind",
+            "decision",
+            "--scope",
+            scope,
+            "--title",
+            title,
+            "--text",
+            "BodyMarkerOnly",
+            "--path",
+            path,
+        ])
+    };
+    let shared = note("project", "Preise 📦");
+    let private = note("private", "PrivateTitleMarker");
+    let global = game.save("GlobalTitleMarker", "global");
+    let dashboard = game.dashboard(&[]);
+    let focus = "/api/architecture?path=Gr%C3%BC%C3%9Fe+%231.luau&query=Pricing";
+    let reply = dashboard.get(&format!("{focus}&limit=80"));
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(reply.head.contains("application/json") && reply.head.contains("no-store"));
+    for marker in [
+        "SourceBodyMarker",
+        "BodyMarkerOnly",
+        "PrivateTitleMarker",
+        "GlobalTitleMarker",
+        private["id"].as_str().unwrap(),
+        global["id"].as_str().unwrap(),
+    ] {
+        assert!(!reply.body.contains(marker), "leaked {marker}");
+    }
+    let full = reply.json();
+    assert_eq!(full["total"], 3);
+    assert_eq!(full["nodes"][0]["path"], path);
+    assert_eq!(
+        full["nodes"][0]["memories"],
+        json!([{"id": shared["id"], "title":"Preise 📦"}])
+    );
+    assert!(
+        full["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| { e["from"] == "Pricing.luau" && e["to"] == path && e["kind"] == "require" }),
+        "{full}"
+    );
+    assert!(
+        full["impact"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| { r["path"] == "Main.server.luau" && r["depth"] == 2 }),
+        "{full}"
+    );
+    let small = dashboard.get(&format!("{focus}&limit=1")).json();
+    assert_eq!(small["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(small["nodes"][0]["path"], path);
+    assert_eq!(small["edges"], json!([]));
+    assert_eq!(small["impact"], json!([]));
+    assert!(!small["warnings"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn project_architecture_and_private_timeline_enforce_server_side_scopes() {
+    let game = Game::new();
+    for (scope, architecture, timeline) in [
+        ("project", 200, 403),
+        ("private", 403, 200),
+        ("global", 403, 403),
+    ] {
+        let dashboard = game.dashboard(&["--scope", scope]);
+        assert_eq!(
+            dashboard.get("/api/architecture?limit=1").status,
+            architecture,
+            "{scope}"
+        );
+        assert_eq!(
+            dashboard.get("/api/timeline?offset=0&limit=1").status,
+            timeline,
+            "{scope}"
+        );
+    }
+    let dashboard = game.dashboard(&[]);
+    for path in [
+        "/api/architecture?path=%2e%2e%2fother.luau",
+        "/api/architecture?path=C%3A%5Coutside.lua",
+        "/api/architecture?query=%00",
+        "/api/architecture?query=%FF",
+        "/api/architecture?limit=1&%6Cimit=3",
+        "/api/architecture?limit=101",
+        "/api/architecture?scope=private",
+        "/api/timeline?limit=0",
+        "/api/timeline?query=one&query=two",
+        "/api/timeline?offset=-1",
+        "/api/timeline?scope=global",
+    ] {
+        assert_eq!(dashboard.get(path).status, 400, "{path}");
+    }
+    for path in ["/api/architecture", "/api/timeline"] {
+        let request = format!(
+            "GET {}{path} HTTP/1.1\r\nHost: {}\r\nOrigin: https://unrelated.example\r\n\r\n",
+            dashboard.base, dashboard.host
+        );
+        assert_eq!(dashboard.raw(request.as_bytes()).status, 403);
+        assert_eq!(dashboard.get(path).status, 200);
+    }
+}
+
+#[test]
+fn timeline_filters_before_paging_and_keeps_imports_private() {
+    let game = Game::new();
+    let report = fs::File::open(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/parcel-shop/parcel-trace.json"),
+    )
+    .unwrap();
+    success(
+        game.cmd(&["--json", "trace"])
+            .stdin(report)
+            .output()
+            .unwrap(),
+    );
+    let all = game.dashboard(&[]);
+    let private = game.dashboard(&["--scope", "private"]);
+    let query = "/api/timeline?query=name%3APurchaseParcel+kind%3Aremote";
+    let full = all.get(query).json();
+    let events = full["events"].as_array().unwrap();
+    assert!(events.len() > 2);
+    assert!(
+        events
+            .iter()
+            .all(|e| e["name"] == "PurchaseParcel" && e["kind"] == "remote")
+    );
+    let page = private.get(&format!("{query}&limit=1&offset=1"));
+    assert_eq!(page.status, 200);
+    assert!(page.head.contains("cache-control: no-store"));
+    assert!(!page.body.contains("PRIVATE_RAW"));
+    let sliced = page.json();
+    assert_eq!(sliced["events"], json!([events[1]]));
+    assert_eq!(sliced["total"], events.len());
+    assert_eq!(sliced["nextOffset"], 2);
+    for scope in ["project", "global"] {
+        let hidden = game.dashboard(&["--scope", scope]).get(query);
+        assert_eq!(hidden.status, 403);
+        assert!(!hidden.body.contains("PurchaseParcel"));
+    }
+}
+
+#[test]
 fn refuses_project_scope_before_init() {
     let dir = tempfile::tempdir().unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_braindead"))

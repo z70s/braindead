@@ -309,3 +309,36 @@ exit 7
     );
     assert!(!list.to_string().contains("PRIVATE_RAW"));
 }
+
+#[test]
+fn studio_console_types_override_a_successful_wait() {
+    let game = Game::new();
+    game.init();
+    for channel in ["console", "clientConsole"] {
+        let mut report = json!({"ok":true,"until":{"ok":true}});
+        report[channel] =
+            json!([{"type":"MessageError","message":"raw_private_error","level":"info"}]);
+        let result = game.learn(report);
+        assert_eq!(result["outcome"], "failed", "{result}");
+        assert!(!game.list().to_string().contains("raw_private_error"));
+    }
+    let warning =
+        game.learn(json!({"ok":true,"console":[{"type":"MessageWarning","message":"warmup"}]}));
+    assert_eq!(warning["outcome"], "passed");
+}
+
+#[test]
+fn capture_does_not_override_result_options() {
+    let game = Game::new();
+    game.init();
+    for param in ["--result=custom", "--client-result"] {
+        let out = game
+            .command("test")
+            .env("PATH", "")
+            .args(["--trace", "--", param])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("supplies both result flags"));
+    }
+}
