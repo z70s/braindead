@@ -57,7 +57,14 @@ queries check for accidental matches. Run both binaries from the repo root.
 ```sh
 python -B benchmarks/transfer/run.py ./old/braindead
 python -B benchmarks/transfer/run.py ./new/braindead
+python -B benchmarks/transfer/run.py ./old/braindead --dataset blind-2
+python -B benchmarks/transfer/run.py ./new/braindead --dataset blind-2
 ```
+
+The [second set](transfer/blind-2.json) adds 12 English notes, 24 questions
+and eight negative probes. An independent author wrote it without seeing
+the other fixtures or implementation. The first comparison used `96a9e88`
+and the precision build. Use both sets as regression checks from now on.
 
 The runner uses the default limits for `search` and `brief`, with a fresh
 game and an isolated memory directory. It counts a hit when the expected

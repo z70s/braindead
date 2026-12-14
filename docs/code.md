@@ -43,6 +43,12 @@ Only connect a client you trust with access to the game's scripts.
 | `dynamic` | The target depends on a runtime expression. |
 | `unresolved` | No matching indexed target was found. |
 
+Use the full project filename to distinguish `Lib.lua`, `Lib.luau` and
+`Lib/init.luau`. A path without an extension can match all three. The graph
+keeps those candidates ambiguous so impact analysis can follow each one.
+An instance property such as `script.Parent` is distinct from a child
+looked up with `script:WaitForChild("Parent")`.
+
 Instance names, runtime reparenting, custom project layouts and load order
 can all affect the result. A matching remote name cannot establish that an
 event actually fired. File suffixes and conventional Roblox folders guide
@@ -90,6 +96,8 @@ expressions. It does not store full scripts. Deleted paths disappear on
 the next scan. Inspect `index` statistics for parsed, reused and removed files.
 
 The local `index-<project hash>` directory is separate from durable notes.
+Index schema 4 reparses older cached files on first use to preserve child
+names in import paths. No changes to the game or its memories are needed.
 Use `braindead index --rebuild` after a parser change or to discard cached
 facts. Existing notes from earlier releases need no conversion. Moving the
 game creates a new cache, just as moving it changes the private note key.

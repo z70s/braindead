@@ -8,7 +8,11 @@ use super::{
     graph::{Edge, confidence_rank},
     index::{Index, Source},
 };
-use crate::{Args, recall, store::Store};
+use crate::{
+    Args,
+    recall::{self, generic},
+    store::Store,
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashSet};
@@ -136,39 +140,84 @@ impl Pack {
 struct Query {
     terms: BTreeSet<String>,
     exact: String,
-    words: Vec<BTreeSet<String>>,
-    identifiers: Vec<(usize, String)>,
+    words: Vec<Word>,
+    has_identifier: bool,
+}
+
+struct Word {
+    key: String,
+    signals: BTreeSet<String>,
+    identifier: bool,
+}
+
+fn broad(term: &str) -> bool {
+    term.strip_prefix('@').is_some_and(recall::broad_concept)
+}
+
+impl Word {
+    // A broad API tag such as DataStore is useful evidence, but many
+    // unrelated notes can share it. A more specific name can stand alone.
+    fn distinctive_id(&self) -> bool {
+        self.identifier
+            && (self.signals.len() == 1 || self.signals.iter().any(|s| s != &self.key && !broad(s)))
+    }
+}
+
+// Recall scored the entire note. Its reason list is capped at four:
+// if the list itself may be incomplete, don't reject an unseen hit.
+fn include_omitted_matches(note: &Value, signals: &mut BTreeSet<String>) -> bool {
+    let Some(reasons) = note["match_reasons"]
+        .as_array()
+        .filter(|rs| (1..4).contains(&rs.len()))
+    else {
+        return false;
+    };
+    for reason in reasons {
+        let term = match reason.as_str().and_then(|r| r.split_once(": ")) {
+            Some(("concept", name)) => format!("@{name}"),
+            Some(("text" | "title" | "tag" | "path" | "kind", word)) => word.to_owned(),
+            _ => return false,
+        };
+        signals.insert(term);
+    }
+    true
 }
 
 impl Query {
     fn new(raw: &str) -> Self {
-        let terms = recall::signals(raw);
+        // Keep phrase aliases, then let recall expand each identifier in
+        // isolation. A known API stays intact even in a longer question.
+        let exact = raw.trim().to_lowercase();
+        let mut terms = recall::signals(&exact);
         // Count evidence per typed word. A single identifier can contribute
         // several fragments and aliases, but still only answers one part.
         let mut seen = HashSet::new();
         let mut words = Vec::new();
-        let mut identifiers = Vec::new();
         for word in raw.split(|c: char| !c.is_alphanumeric()) {
             let key = word.to_lowercase();
             if !terms.contains(&key) || !seen.insert(key.clone()) {
                 continue;
             }
-            if word.chars().skip(1).any(char::is_uppercase) {
-                identifiers.push((words.len(), key));
-            }
-            words.push(recall::signals(word));
+            let identifier = word.chars().any(char::is_lowercase)
+                && word.chars().skip(1).any(char::is_uppercase);
+            let signals = recall::signals(word);
+            terms.extend(signals.iter().cloned());
+            words.push(Word {
+                key,
+                signals,
+                identifier,
+            });
         }
         Self {
             terms,
-            exact: raw.trim().to_lowercase(),
+            exact,
+            has_identifier: words.iter().any(|w| w.identifier),
             words,
-            identifiers,
         }
     }
 
     fn supports(&self, note: &Value) -> bool {
-        // Recall ranked the complete body. Its excerpt may omit the match.
-        if self.words.len() < 3 || note["truncated"] == true {
+        if self.words.len() < 3 && !self.has_identifier {
             return true;
         }
         let heading = [&note["title"], &note["path"]]
@@ -178,30 +227,54 @@ impl Query {
             .collect::<Vec<_>>()
             .join(" ");
         let mut signals = recall::signals(&heading);
-        let anchored = !self.terms.is_disjoint(&signals);
+        let anchored = self.terms.intersection(&signals).any(|s| !generic(s));
         // An explicitly named API in the title, path or tags is a focus in
         // its own right. For a body-only mention the query must lead with it.
-        if self.identifiers.iter().any(|(_, id)| signals.contains(id)) {
+        if self
+            .words
+            .iter()
+            .any(|w| w.distinctive_id() && signals.contains(&w.key))
+        {
             return true;
         }
         // A translation or a spaced identifier may have no literal overlap
         // at all. Preserve a specific concept in the heading in that case.
         // A literal and its own concept still count as just one word.
-        let translated = self.terms.intersection(&signals).any(|s| {
-            s.strip_prefix('@')
-                .is_some_and(|c| !recall::broad_concept(c))
-        });
+        let translated = !self.has_identifier
+            && self
+                .terms
+                .intersection(&signals)
+                .any(|s| s.starts_with('@') && !broad(s));
         signals.extend(recall::signals(note["text"].as_str().unwrap_or_default()));
+        if note["truncated"] == true && !include_omitted_matches(note, &mut signals) {
+            return true;
+        }
+        let first = &self.words[0];
+        if self.words.len() == 1 {
+            return signals.contains(&first.key)
+                || self
+                    .terms
+                    .intersection(&signals)
+                    .any(|s| s.starts_with('@') && !broad(s));
+        }
+        if first.distinctive_id() && signals.contains(&first.key) {
+            return true;
+        }
+        if !self
+            .terms
+            .intersection(&signals)
+            .any(|s| !generic(s) && !broad(s))
+        {
+            return false;
+        }
+        if self.words.len() == 2 {
+            return true;
+        }
         if translated
             && self
                 .terms
                 .intersection(&signals)
                 .all(|s| s.starts_with('@'))
-        {
-            return true;
-        }
-        if let Some((0, id)) = self.identifiers.first()
-            && signals.contains(id)
         {
             return true;
         }
@@ -212,12 +285,26 @@ impl Query {
         } else {
             3
         };
-        self.words
-            .iter()
-            .filter(|w| !w.is_disjoint(&signals))
-            .take(required)
-            .count()
-            == required
+        // Count literal words first. An alias cannot reuse the same signal
+        // as a literal or another alias, regardless of query order.
+        let mut used = HashSet::<&String>::new();
+        let mut count = 0;
+        for literal in [true, false] {
+            for word in &self.words {
+                if signals.contains(&word.key) != literal
+                    || word.signals.is_disjoint(&signals)
+                    || !literal && word.signals.iter().any(|s| used.contains(s))
+                {
+                    continue;
+                }
+                used.extend(word.signals.intersection(&signals));
+                count += 1;
+                if count == required {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn score(&self, text: &str) -> usize {
@@ -226,10 +313,17 @@ impl Query {
         }
         let exact = usize::from(text.to_lowercase() == self.exact) * 30;
         let fields = recall::signals(text);
+        let matched = self.terms.intersection(&fields);
+        if exact == 0
+            && self.words.len() > 1
+            && matched
+                .clone()
+                .all(|w| generic(w) || self.has_identifier && broad(w))
+        {
+            return 0;
+        }
         exact
-            + self
-                .terms
-                .intersection(&fields)
+            + matched
                 .map(|w| if w.starts_with('@') { 2 } else { 7 })
                 .sum::<usize>()
     }
@@ -986,6 +1080,64 @@ mod tests {
         assert!(
             !Query::new("Benutzeroberfläche in mehrere Sprachen übersetzen").supports(&generic)
         );
+    }
+
+    #[test]
+    fn aliases_cannot_reuse_one_match_for_several_query_words() {
+        let note = json!({"title":"Speed calibration","text":"Tune the wheel radius."});
+        for query in [
+            "download speed Geschwindigkeit",
+            "Geschwindigkeit download speed",
+            "download speeds speed",
+        ] {
+            assert!(!Query::new(query).supports(&note), "{query}");
+        }
+        assert!(Query::new("wheel Geschwindigkeit speed").supports(&note));
+        let note = json!({"title":"Seasonal weather","text":"Snow makes roads slippery."});
+        assert!(
+            !Query::new("roads Schnee Schneefall snowfall wind").supports(&json!({
+                "title":"Holidays","text":"Snow makes roads slippery."
+            }))
+        );
+        assert!(Query::new("roads Schnee wind").supports(&note));
+    }
+
+    #[test]
+    fn api_search_does_not_promote_a_fragment_or_a_broad_tag() {
+        let note = json!({"title":"Read alignment","text":"Inspect one wheel."});
+        assert!(!Query::new("ReadWheelStats").supports(&note));
+        let note =
+            json!({"title":"Profile migration","tags":["DataStore"],"text":"Copy saved data."});
+        assert!(!Query::new("asset refresh DataStore quota").supports(&note));
+        assert!(Query::new("profile refresh DataStore quota").supports(&note));
+        assert!(!Query::new("SetAsync").supports(&note));
+        assert!(Query::new("DataStore").supports(&note));
+        let api = Query::new("FireServer timeout server");
+        assert!(!api.supports(&json!({"title":"Server","tags":["RemoteEvent"]})));
+        assert_eq!(api.score("src/server/Backend.luau"), 0);
+        assert_eq!(api.score("FireClient"), 0);
+        assert!(api.score("FireServer") > 0);
+        assert!(
+            !Query::new("Gegenstände laden ReadWheelStats").supports(&json!({
+                "title":"Inventory items","text":"List all collectibles."
+            }))
+        );
+    }
+
+    #[test]
+    fn truncated_notes_use_full_body_evidence_when_available() {
+        let query = Query::new("aurora mountain horizon");
+        let mut note = json!({
+            "title":"Aurora","text":"Appearance on a clear winter night…",
+            "truncated":true,"match_reasons":["title: aurora"]
+        });
+        assert!(!query.supports(&note));
+        note["match_reasons"] = json!(["title: aurora", "text: horizon"]);
+        assert!(query.supports(&note));
+        note["match_reasons"] = json!(["title: aurora", "text: red", "text: blue", "text: amber"]);
+        assert!(query.supports(&note));
+        note["match_reasons"] = json!(["future format"]);
+        assert!(query.supports(&note));
     }
 
     #[test]

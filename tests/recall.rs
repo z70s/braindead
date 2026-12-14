@@ -302,3 +302,39 @@ fn ambiguous_german_forms_do_not_widen_matches() {
         assert!(!hits.iter().any(|h| h["id"] == shop), "{query} {hits:?}");
     }
 }
+
+#[test]
+fn ambiguous_words_count_less_than_a_precise_one() {
+    let ws = Workspace::new();
+    // "ownership" may mean a session lock or a network owner, "lock" only the first.
+    let session = ws.add("Session locking", "Claim the profile first.", "project");
+    let network = ws.add("SetNetworkOwner", "Give the cart to the driver.", "project");
+    let hits = ws.search("lock ownership");
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    assert_eq!(hits[0]["id"], session);
+    assert_eq!(hits[1]["id"], network);
+    assert!(hits[0]["score"].as_i64() > hits[1]["score"].as_i64());
+}
+
+#[test]
+fn notes_covering_distinct_parts_of_a_question_rank_first() {
+    let ws = Workspace::new();
+    let both = ws.add(
+        "CharacterAdded",
+        "Grant the prize once per spawn.",
+        "project",
+    );
+    let single = ws.add("Rewards", "Daily bonus table.", "project");
+    ws.add("Spieler UI", "Roblox Knöpfe.", "project");
+    let hits = ws.search("Doppelte Belohnung nach dem Wiedereinstieg");
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    assert_eq!(hits[0]["id"], both);
+    assert_eq!(hits[1]["id"], single);
+    let reasons = hits[0]["match_reasons"].to_string();
+    assert!(reasons.contains("covers 2 of 3 query parts"), "{reasons}");
+    assert!(!hits[1]["match_reasons"].to_string().contains("covers"));
+    // Two words with one meaning are one part, not two.
+    let hits = ws.search("dies respawn");
+    assert_eq!(hits[0]["id"], both);
+    assert!(!hits[0]["match_reasons"].to_string().contains("covers"));
+}

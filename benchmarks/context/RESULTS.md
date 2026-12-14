@@ -1,5 +1,56 @@
 # Task-level context cost
 
+## Precision build
+
+The updated `brief` workflow used 486.9 tokens per solved task with local
+lookup, down 12.2% from 554.4 in [the previous build](#retrieval-build)
+at `96a9e88`. Both solved ten tasks in 22 calls on the same synthetic
+Roblox game. Mean memory precision went from 0.808 to 0.900. Recall stayed
+at 1.000. Both builds passed all three unrelated-query controls.
+
+| Policy | Workflow | Solved | Calls | Total tokens | Tokens per solved task |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Local lookup | 0.3.0 `context` | 10/10 | 26 | 7,590 | 759.0 |
+| Local lookup | Updated `brief` | 10/10 | 22 | 4,869 | 486.9 |
+| Excerpts first | 0.3.0 `context` control | 10/10 | 26 | 7,619 | 761.9 |
+| Excerpts first | Updated `brief` | 10/10 | 33 | 6,353 | 635.3 |
+
+The [per-call measurements](results-precision.json) include inputs,
+outputs, follow-up calls, grep and file reads. All four runs retrieved
+the 32 required facts, with local lookups on nine tasks in each run.
+The 0.3.0 control passed one of three unrelated-query checks.
+
+These are single runs of [the scripted policies](#reproduce) on
+`context-1` with a 900-unit budget, a Windows x64 debug candidate and
+`cl100k_base`. Memory IDs vary in token length. We exclude shared prompts,
+model reasoning and MCP overhead. Results depend on the lookup strategy.
+
+## Small fix trial
+
+Six separate agents worked in pairs on three isolated Luau module
+samples from two games. Each pair used the same model, problem statement
+and starting code. One agent could search and read local files. The other
+started with `brief` from **96a9e88**, with a previously saved rule whose
+source had changed, and could also read files. Each agent located and
+corrected a single deliberately changed operator. The original source
+and Lune assertions independently checked each fix. All six succeeded
+on their first patch attempt.
+
+| Task | Model | Local calls | With brief | Local tokens | With brief |
+| --- | --- | ---: | ---: | ---: | ---: |
+| A | Claude Opus 5.5 | 4 | 3 | 314 | 465 |
+| B | GPT-6.3 Astra | 2 | 3 | 458 | 466 |
+| C | Gemini 4 Neon | 3 | 3 | 910 | 1,062 |
+| Total | | 9 | 9 | 1,682 | 1,993 |
+
+For these small edits, starting with a brief cost 18.5% more tool tokens.
+The measurement covers the normalized command lines and output of all
+lookup and patch operations in the experiment harness using `cl100k_base`.
+It excludes prompts, model output, reasoning, host framing and setup.
+Provider billing totals were unavailable. The projects are private, the
+samples are small, and a single pair per task cannot establish a typical
+saving or a model ranking.
+
 ## Retrieval build
 
 With local lookup, the updated `brief` used 554.4 tokens per solved task,

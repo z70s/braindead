@@ -296,14 +296,9 @@ impl Index {
             if let Some(last) = lower.last() {
                 by_name.entry(last.clone()).or_default().push(i);
             }
-            let norm = normalize(&file.path);
-            if let Some(stem) = strip_luau_ext(&norm) {
-                by_path.entry(stem.to_string()).or_insert(i);
-                if let Some(dir) = stem.strip_suffix("/init") {
-                    by_path.entry(dir.to_string()).or_insert(i);
-                }
-            }
-            by_path.entry(norm).or_insert(i);
+            // Stems can denote both extensions and a directory's init module.
+            // Only a full filename uniquely identifies a project file.
+            by_path.insert(normalize(&file.path), i);
             nodes.push(Node {
                 segs,
                 lower,
@@ -664,6 +659,20 @@ fn parse(expr: &str) -> Option<(Base, Vec<Step>)> {
 
 type Target = (Option<usize>, &'static str);
 
+fn exact_targets(index: &Index, from: usize, hits: &[usize], force_ambiguous: bool) -> Vec<Target> {
+    match hits {
+        [one]
+            if !force_ambiguous
+                && index.nodes[*one].module
+                && sides_compatible(index.nodes[from].side, index.nodes[*one].side) =>
+        {
+            vec![(Some(*one), RESOLVED)]
+        }
+        many if many.len() > MAX_CANDIDATES => vec![(None, AMBIGUOUS)],
+        many => many.iter().map(|&i| (Some(i), AMBIGUOUS)).collect(),
+    }
+}
+
 /// A string require whose quotes the extractor already removed, such as
 /// `./Util` or `@shared/Util`.
 fn is_bare_path(expr: &str) -> bool {
@@ -798,17 +807,8 @@ fn walk(
 
     if let Some(k) = known {
         let hits = index.exact(&k);
-        match hits {
-            [one] => {
-                let confidence = if force_ambiguous || !index.nodes[*one].module {
-                    AMBIGUOUS
-                } else {
-                    RESOLVED
-                };
-                return vec![(Some(*one), confidence)];
-            }
-            [] => {}
-            many => return many.iter().map(|&i| (Some(i), AMBIGUOUS)).collect(),
+        if !hits.is_empty() {
+            return exact_targets(index, from, hits, force_ambiguous);
         }
         // The exact path does not exist: offer same-named modules elsewhere,
         // but never as a confident match.
@@ -922,9 +922,12 @@ fn resolve_string(index: &Index, from: usize, raw: &str) -> Vec<Target> {
         if primary.iter().any(|(_, c)| *c == RESOLVED) || !index.nodes[from].init {
             return primary;
         }
-        // init files: older tools resolve relative to the directory itself.
+        // The older directory-relative reading may support a lone guess,
+        // but must not replace conflicting sibling candidates.
         let alt = walk(index, from, Start::Known(here), &steps[1..], false);
-        if let [(Some(t), RESOLVED)] = alt.as_slice() {
+        if let [(Some(t), RESOLVED)] = alt.as_slice()
+            && (primary == [(Some(*t), AMBIGUOUS)] || primary == [(None, UNRESOLVED)])
+        {
             return vec![(Some(*t), INFERRED)];
         }
         return primary;
@@ -960,19 +963,17 @@ fn resolve_string(index: &Index, from: usize, raw: &str) -> Vec<Target> {
     }
     // Rojo-style or project path.
     let norm = normalize(&s);
-    let lookup = strip_luau_ext(&norm).unwrap_or(&norm).trim_end_matches('/');
-    if let Some(&hit) = index
-        .by_path
-        .get(lookup)
-        .or_else(|| index.by_path.get(norm.as_str()))
-        && hit != from
-    {
-        let confidence = if index.nodes[hit].module {
-            RESOLVED
-        } else {
-            AMBIGUOUS
-        };
-        return vec![(Some(hit), confidence)];
+    let lookup = norm.trim_end_matches('/');
+    let hits: Vec<_> = if let Some(&hit) = index.by_path.get(lookup) {
+        vec![hit]
+    } else {
+        [".lua", ".luau", "/init.lua", "/init.luau"]
+            .iter()
+            .filter_map(|suffix| index.by_path.get(&format!("{lookup}{suffix}")).copied())
+            .collect()
+    };
+    if !hits.is_empty() && hits != [from] {
+        return exact_targets(index, from, &hits, false);
     }
     let path = if !norm.contains('/') && norm.contains('.') && strip_luau_ext(&norm).is_none() {
         norm.replace('.', "/")
@@ -1500,6 +1501,96 @@ mod tests {
         assert_eq!(
             targets(&edges, init, "\"@game/ReplicatedStorage/Shared/Sibling\""),
             vec![(Some("src/shared/Sibling.luau"), INFERRED)]
+        );
+    }
+
+    #[test]
+    fn project_paths_distinguish_explicit_files_and_keep_all_stem_matches() {
+        let main = "src/Main.luau";
+        let mut importer = src(main, "shared", &[]);
+        importer.facts = super::super::luau::parse(
+            main,
+            r#"local file = require("src/Lib.luau")
+local package = require("src/Lib/init.lua")
+return require("src/Lib")"#,
+        );
+        let mut files = vec![
+            importer,
+            src("src/Lib.lua", "shared", &[]),
+            src("src/Lib.luau", "shared", &[]),
+            src("src/Lib/init.lua", "shared", &[]),
+        ];
+        let edges = resolve(&files);
+        assert_eq!(
+            targets(&edges, main, r#""src/Lib.luau""#),
+            vec![(Some("src/Lib.luau"), RESOLVED)]
+        );
+        assert_eq!(
+            targets(&edges, main, r#""src/Lib/init.lua""#),
+            vec![(Some("src/Lib/init.lua"), RESOLVED)]
+        );
+        assert_eq!(
+            targets(&edges, main, r#""src/Lib""#),
+            vec![
+                (Some("src/Lib.lua"), AMBIGUOUS),
+                (Some("src/Lib.luau"), AMBIGUOUS),
+                (Some("src/Lib/init.lua"), AMBIGUOUS),
+            ]
+        );
+        let affected = impact(&edges, "src/Lib.lua", 1);
+        assert_eq!(affected.len(), 1);
+        assert_eq!(affected[0].path, main);
+        assert_eq!(affected[0].confidence, AMBIGUOUS);
+        files.reverse();
+        assert_eq!(resolve(&files), edges);
+    }
+
+    #[test]
+    fn init_fallback_does_not_replace_ambiguous_siblings_with_a_child() {
+        let init = "src/Pkg/init.luau";
+        let files = [
+            src(init, "shared", &["./Util"]),
+            src("src/Util.lua", "shared", &[]),
+            src("src/Util.luau", "shared", &[]),
+            src("src/Pkg/Util.luau", "shared", &[]),
+            src("src/Main.luau", "shared", &["script.Parent.Pkg"]),
+        ];
+        let edges = resolve(&files);
+        assert_eq!(
+            targets(&edges, init, "./Util"),
+            vec![
+                (Some("src/Util.lua"), AMBIGUOUS),
+                (Some("src/Util.luau"), AMBIGUOUS),
+            ]
+        );
+        assert!(impact(&edges, "src/Pkg/Util.luau", 2).is_empty());
+        for sibling in ["src/Util.lua", "src/Util.luau"] {
+            let affected = impact(&edges, sibling, 2);
+            assert_eq!(affected.len(), 2);
+            assert_eq!(affected[1].path, "src/Main.luau");
+            assert_eq!(affected[1].depth, 2);
+            assert_eq!(affected[1].confidence, AMBIGUOUS);
+        }
+    }
+
+    #[test]
+    fn exact_cross_side_imports_keep_the_target_with_uncertainty() {
+        let main = "src/client/Main.client.luau";
+        let files = [
+            src(
+                main,
+                "client",
+                &["script.Parent.Parent.server.Data", "src/server/Data.luau"],
+            ),
+            src("src/server/Data.luau", "server", &[]),
+        ];
+        let edges = resolve(&files);
+        assert_eq!(edges.len(), 2);
+        assert!(
+            edges
+                .iter()
+                .all(|edge| edge.to.as_deref() == Some("src/server/Data.luau")
+                    && edge.confidence == AMBIGUOUS)
         );
     }
 

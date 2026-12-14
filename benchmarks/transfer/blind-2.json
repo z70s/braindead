@@ -1,0 +1,175 @@
+{
+  "dataset_version": "blind-2",
+  "notes": [
+    {
+      "key": "session-lock-inventory-save",
+      "domain": "persistence",
+      "kind": "decision",
+      "tags": "datastore,session-lock,teleport,inventory",
+      "title": "Lock player profile writes with JobId to prevent teleport rollbacks",
+      "text": "When a player hops between lobby and dungeon places, the old server can flush its cached inventory after the new server already loaded the profile. Always mutate player profiles via UpdateAsync with a session owner field set to game.JobId and a heartbeat timestamp. If another live server still holds the lock, retry briefly before kicking with a safe rejoin prompt, and reserve BindToClose budget to release active locks cleanly on shutdown.",
+      "de": "Wie verhindern wir beim Serverwechsel zwischen Lobby und Dungeon, dass der alte Server das Inventar mit veralteten Daten ueberschreibt?",
+      "en": "How do we stop an old server from overwriting a player's inventory when they teleport to another place?"
+    },
+    {
+      "key": "server-projectile-hit-check",
+      "domain": "combat",
+      "kind": "rule",
+      "tags": "projectiles,anti-cheat,raycast,validation",
+      "title": "Validate client-reported ranged hits with origin and sweep checks",
+      "text": "Never apply damage solely because a client RemoteEvent claims a bullet struck a target part. Verify the shooter's weapon cooldown, confirm the reported muzzle origin is within a small tolerance of the character's head or barrel, and run a server-side spherecast along the travel segment against a brief position history buffer so legitimate high-ping hits still register while wallbangs and instant kills are rejected.",
+      "de": "Welche Pruefungen muss der Server bei Fernkampftreffern machen, damit Spieler nicht durch Waende schiessen oder Schaden faelschen koennen?",
+      "en": "What server checks are required before trusting a client-reported bullet hit in combat?"
+    },
+    {
+      "key": "streaming-atomic-landmarks",
+      "domain": "streaming",
+      "kind": "fix",
+      "tags": "streaming-enabled,collection-service,waitforchild,replication",
+      "title": "Replace blocking WaitForChild calls with Atomic models and tags under StreamingEnabled",
+      "text": "Client scripts were hanging forever on WaitForChild for quest shrines and boss gates whenever StreamingEnabled unloaded distant chunks. Set interactive landmark models to ModelStreamingMode.Atomic so their child hierarchy replicates together, and bind client logic through CollectionService GetInstanceAddedSignal and GetInstanceRemovedSignal instead of assuming parts exist at startup.",
+      "de": "Warum bleiben Client-Skripte bei aktiviertem Streaming oft ewig haengen, wenn sie auf entfernte Quest-Objekte warten, und wie loesen wir das?",
+      "en": "Why do client scripts stall waiting for distant map objects with streaming turned on, and what is the fix?"
+    },
+    {
+      "key": "ragdoll-fling-prevention",
+      "domain": "physics",
+      "kind": "fix",
+      "tags": "ragdoll,humanoid,constraints,physics-fling",
+      "title": "Disable GettingUp and accessory collisions before activating ragdoll joints",
+      "text": "Defeated enemies were violently launching across the arena the moment Motor6D joints were swapped for BallSocketConstraints. Before enabling ragdoll constraints, disable HumanoidStateType.GettingUp, turn on PlatformStand, set massless and CanCollide false on all accessory handles, and apply angular limits to the socket joints so overlapping parts stop generating explosive impulse forces.",
+      "de": "Warum fliegen besiegte Charaktere beim Ragdoll-Uebergang unkontrolliert durch die Arena und wie stabilisieren wir die Gelenke?",
+      "en": "Why do knocked-out characters launch into the air when switching to ragdoll physics, and how do we stop it?"
+    },
+    {
+      "key": "character-connection-cleanup",
+      "domain": "lifecycle",
+      "kind": "rule",
+      "tags": "memory-leak,connections,heartbeat,cleanup",
+      "title": "Scope every character Heartbeat and attribute listener to a spawn cleanup bucket",
+      "text": "Server memory climbed steadily over two-hour rounds because RunService.Heartbeat and AttributeChanged callbacks captured references to dead character rigs and equipped tools. Every script that hooks events onto a spawned character must attach those connections to a dedicated cleanup bucket torn down on CharacterRemoving and PlayerRemoving, never relying on Destroy alone to clear closures held by global services.",
+      "de": "Warum steigt der Speicherverbrauch auf dem Server ueber lange Runden staendig an und wie muessen wir Event-Listener an Charakteren aufraeumen?",
+      "en": "What is causing server RAM to grow steadily across long matches, and what is our rule for cleaning up character events?"
+    },
+    {
+      "key": "console-shop-focus-trap",
+      "domain": "ui",
+      "kind": "playtest",
+      "tags": "gamepad,console,scrollingframe,selection-focus",
+      "title": "Console playtest revealed gamepad focus trapping inside nested shop tabs",
+      "text": "During Xbox controller testing, players opening the cosmetics store could not back out of the item grid because invisible inactive tab frames still had Selectable enabled and stale NextSelectionDown links pointed to clipped rows. Register each modal with GuiService:AddSelectionParent, disable Selectable on hidden pages, and enforce UISizeConstraint bounds so D-pad navigation stays predictable across aspect ratios.",
+      "de": "Im Konsolen-Playtest sind Spieler mit dem Gamepad im Shop-Menue steckengeblieben; was war die Ursache fuer die kaputte Controller-Navigation?",
+      "en": "What caused controller players to get their D-pad focus trapped inside the shop interface during playtesting?"
+    },
+    {
+      "key": "npc-doorway-pathfinding-stall",
+      "domain": "ai",
+      "kind": "fix",
+      "tags": "pathfinding,npc,agent-radius,modifiers",
+      "title": "Tune PathfindingService agent dimensions and modifier costs to fix doorway stalls",
+      "text": "Dungeon minions repeatedly froze in front of narrow archways and jumped in place near low railings. Lowering AgentRadius to match the actual torso width, setting AgentCanJump false for grounded bruisers, marking hazard tiles with PathfindingModifier cost overrides, and throttling path recomputation until the target moves more than six studs eliminated the stuck-AI loops.",
+      "de": "Wieso bleiben Dungeon-Gegner staendig an schmalen Durchgaengen haengen oder springen sinnlos auf der Stelle?",
+      "en": "Why were enemy NPCs stalling at narrow doorways and repeatedly jumping in place during navigation?"
+    },
+    {
+      "key": "animation-track-priority-cap",
+      "domain": "animation",
+      "kind": "knowledge",
+      "tags": "animator,priority,blending,track-limit",
+      "title": "Separate upper-body action priorities and stop stale looped tracks",
+      "text": "Weapon reloads were snapping back to the running pose mid-clip because both tracks shared Action priority with competing blend weights, and long sessions eventually hit Roblox's 256 active AnimationTrack limit on the Animator. Keep locomotion at Movement, place upper-body overlays like reload and parry on Action2, and explicitly stop and destroy unused tracks instead of merely adjusting weight to zero.",
+      "de": "Warum schnappen Nachlade-Animationen mitten im Laufen ploetzlich weg und weshalb streikt der Animator nach laengerer Spielzeit?",
+      "en": "Why do reload animations snap back into the run cycle and why do animations stop playing after a long session?"
+    },
+    {
+      "key": "process-receipt-idempotency",
+      "domain": "monetization",
+      "kind": "rule",
+      "tags": "marketplace,processreceipt,idempotency,robux",
+      "title": "Record PurchaseId before returning PurchaseGranted in ProcessReceipt",
+      "text": "MarketplaceService can invoke ProcessReceipt multiple times for the same developer product if a server crashes or a player rejoins immediately after paying. Persist each PurchaseId inside a bounded transaction history inside the player's profile inside the same atomic write that grants the currency, return PurchaseGranted only after the save commits, and return NotProcessedYet on transient storage errors.",
+      "de": "Wie stellen wir bei In-Game-Kaeufen sicher, dass Spieler bei einem Serverabsturz weder doppelt belohnt werden noch ihre bezahlte Waehrung verlieren?",
+      "en": "How must developer product receipts be persisted so players are never double-granted or cheated out of purchases after a crash?"
+    },
+    {
+      "key": "soundgroup-cutscene-ducking",
+      "domain": "audio",
+      "kind": "decision",
+      "tags": "soundgroup,ducking,rolloff,audio-mixer",
+      "title": "Use hierarchical SoundGroups and InverseTapered rolloff for cutscene audio mixing",
+      "text": "Instead of scanning Workspace to lower dozens of individual ambient loops whenever dialogue starts, route all emitters through Master, Ambience, CombatSFX, and Dialogue SoundGroups. Use InverseTapered rolloff for 3D environmental loops so distant machinery fades naturally without sharp cutoffs, and duck only the Ambience and CombatSFX groups smoothly via a central mixer controller during cutscenes.",
+      "de": "Wie senken wir bei Zwischensequenzen sauber die Lautstaerke von Umgebungssounds und Effekten ab, ohne alle einzelnen Sound-Objekte zu suchen?",
+      "en": "How should we organize game audio so ambient loops and combat effects duck cleanly during cutscene dialogue?"
+    },
+    {
+      "key": "terrain-crater-mobile-hitch",
+      "domain": "environment",
+      "kind": "playtest",
+      "tags": "terrain,voxel,mobile-performance,frame-hitch",
+      "title": "Spread voxel terrain crater updates across frames to stop mobile frame drops",
+      "text": "Playtests on mid-tier Android phones showed 180ms frame spikes whenever siege mortars carved large craters in a single Workspace.Terrain:FillBall call. Breaking large voxel edits into a ring queue of smaller 4-stud sub-volumes applied over several frames and scaling down distant ParticleEmitter emission rates brought worst-case explosion frame times under 20ms.",
+      "de": "Warum ruckelt das Spiel auf Android-Handys bei grossen Explosionen im Terrain so stark und wie wurden die Frame-Spikes behoben?",
+      "en": "What caused severe frame hitches on mobile devices during large terrain explosions, and how did we smooth them out?"
+    },
+    {
+      "key": "vehicle-network-ownership-steering",
+      "domain": "vehicles",
+      "kind": "knowledge",
+      "tags": "network-owner,vehicleseat,latency,assembly",
+      "title": "Transfer vehicle assembly network ownership to driver and clear on exit",
+      "text": "Server-owned buggies felt sluggish with a noticeable steering delay whenever latency exceeded 120ms. Assigning BasePart:SetNetworkOwner(driver) on the chassis root upon occupying the VehicleSeat gives crisp client-predicted steering, while resetting ownership to nil as soon as the seat empties prevents nearby exploiters from taking auto-ownership and flinging unattended vehicles across the map.",
+      "de": "Warum reagiert die Fahrzeugsteuerung bei hoeherem Ping so traege und was muss passieren, sobald der Fahrer aussteigt?",
+      "en": "Why does vehicle steering feel delayed at moderate ping, and how should network ownership be handled when the driver leaves the seat?"
+    }
+  ],
+  "negative_probes": [
+    {
+      "key": "neg-localization-plurals",
+      "lang": "de",
+      "topic": "localization",
+      "query": "Wie formatieren wir dynamische Platzhalter und Pluralformen in unserer LocalizationTable fuer mehrere Sprachen?"
+    },
+    {
+      "key": "neg-chat-profanity-filter",
+      "lang": "en",
+      "topic": "text_filtering",
+      "query": "How should we call TextService FilterStringAsync for custom clan names and style TextChatService channel prefixes?"
+    },
+    {
+      "key": "neg-editable-mesh-deform",
+      "lang": "de",
+      "topic": "editable_mesh",
+      "query": "Wie veraendern wir zur Laufzeit Vertices mit EditableMesh und AssetService ohne staendig neue Collision-Hulls zu erzeugen?"
+    },
+    {
+      "key": "neg-badge-service-throttle",
+      "lang": "en",
+      "topic": "badges",
+      "query": "How should we cache UserHasBadgeAsync checks so awarding achievement badges does not hit BadgeService rate limits?"
+    },
+    {
+      "key": "neg-future-lighting-bleed",
+      "lang": "de",
+      "topic": "lighting",
+      "query": "Wie verhindern wir bei Future Lighting und Atmosphere-Nebel, dass Sonnenlicht durch duenne Innenwaende leckt?"
+    },
+    {
+      "key": "neg-humanoid-description-clothing",
+      "lang": "en",
+      "topic": "avatar_appearance",
+      "query": "How do we apply a HumanoidDescription onto an R15 mannequin without breaking layered clothing jackets?"
+    },
+    {
+      "key": "neg-http-telemetry-backoff",
+      "lang": "de",
+      "topic": "http_telemetry",
+      "query": "Wie implementieren wir Exponential Backoff und 429-Retry-Logik fuer HttpService RequestAsync an unseren externen Analytics-Server?"
+    },
+    {
+      "key": "neg-social-friend-invite",
+      "lang": "en",
+      "topic": "social_invites",
+      "query": "When should we call CanSendGameInviteAsync before opening the SocialService friend invite prompt?"
+    }
+  ]
+}

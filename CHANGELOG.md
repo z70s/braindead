@@ -20,6 +20,14 @@
   Tool calls still return both text and structured results.
 - Give Luau parsing more stack space so deeply nested tables that crashed
   the Windows debug build can be indexed.
+- Keep ambiguous Luau imports visible to impact analysis. Distinguish
+  literal child names such as `Parent` from the property. The derived
+  index upgrades to schema 4 on the next scan.
+- Rank matches across several parts of a question higher and reduce the
+  weight of ambiguous terms. Filter weak API fragments from briefs.
+- Check for conflicting titles, signed numbers and differing comparison
+  operators before grouping duplicate notes. Report untouched tasks and
+  handoffs starting at 90 days.
 
 ## 0.6.0
 

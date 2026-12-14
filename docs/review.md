@@ -46,9 +46,11 @@ either one.
 
 ## Duplicates
 
-Two memories are duplicates when their text is equal after ignoring case, punctuation and spacing
-(`match: "exact"`), or when nearly all their words are the same and no conflict was found
-(`match: "near"`). Each cluster names the entry to `keep` (most net helpful votes, then most links,
+Two memories can be duplicates when their text is equal after ignoring case, spacing and most
+punctuation (`match: "exact"`), or when nearly all their words are the same (`match: "near"`).
+Negative signs on numbers and Luau comparison operators matter. Every pair in a group must
+match without a detected conflict, including disagreements in the titles.
+Each cluster names the entry to `keep` (most net helpful votes, then most links,
 then newest). Compare the originals, including their tags, links and sources.
 Copies in different scopes are left alone because a
 global rule and a game rule can both be intended.

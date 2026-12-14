@@ -15,7 +15,8 @@ use tempfile::NamedTempFile;
 
 // Increment when parsing semantics or the serialized facts change.
 // 2: remote facts gained fields.
-const SCHEMA: u32 = 3;
+// 4: require paths distinguish named children from Parent properties.
+const SCHEMA: u32 = 4;
 // The schema lives in the header, so the file name stays the same across
 // versions. Keeping the 0.3 name means an upgrade rewrites one file in place
 // instead of leaving one more file per version behind; nothing is deleted.

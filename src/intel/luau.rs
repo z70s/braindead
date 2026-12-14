@@ -248,7 +248,9 @@ impl Value {
         if expr.len() + leaf.len() > 512 {
             return Self::unknown();
         }
-        let key = if leaf.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        // A named child can be called "Parent". Keep it distinct from the
+        // instance property when serializing require paths for the graph.
+        let key = if identifier(&leaf) && (property || leaf != "Parent") {
             format!(".{leaf}")
         } else {
             format!("[\"{leaf}\"]")
@@ -1104,6 +1106,18 @@ return require(script.Parent:FindFirstChild("Nested", true))"#,
             parse("Store/init.luau", "return {}").symbols[0].name,
             "Store"
         );
+    }
+
+    #[test]
+    fn require_paths_distinguish_named_children_from_instance_properties() {
+        let f = clean(
+            r#"local a = require(script:WaitForChild("Parent"))
+local b = require(script:FindFirstChild("123"))
+local c = require(script["Parent"].Ready)"#,
+        );
+        assert_eq!(f.requires[0].expr, r#"script["Parent"]"#);
+        assert_eq!(f.requires[1].expr, r#"script["123"]"#);
+        assert_eq!(f.requires[2].expr, "script.Parent.Ready");
     }
 
     #[test]

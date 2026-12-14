@@ -1,0 +1,99 @@
+{
+  "schema": 1,
+  "fixture": {"path": "fixtures/v1", "version": "context-1", "sha256": "9e60f24788c6ee9dbc1a616ba5ba17cfe6979017e6223d7de855e076ba6c175b", "tasks": 13, "memories": 25},
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.13.17",
+  "baseline": {"command": "context", "build": "release", "version": "braindead 0.3.0", "sha256": "2d7100b5fa50bf40d047db09c7424c1d1b002f5e70a3ea3019c3f571c602401e"},
+  "candidate": {"command": "brief", "build": "precision debug", "version": "braindead 0.6.0", "sha256": "63870ecb15b07508c4195609c945b846209ef9398a2b6213613e06c275f25e1e"},
+  "setup_status": {"remote_validation_rule": "changed", "autosave_budget_fix": "changed", "leaderboard_note": "unavailable"},
+  "tokenizer": "cl100k_base",
+  "unit_estimator": "ceil(utf8_bytes/3)",
+  "policy": {"budget": 900, "limit": 5, "baseline_format": "text", "source_limit": 12, "read_lines": 30, "read_before": 5, "grep_lines": 20, "max_get": 3, "max_get_retry": 2, "max_reads": 3, "call_overhead": 0, "repeat": 1},
+  "call_columns": ["kind", "exit", "input_bytes", "output_bytes", "input_cl100k", "output_cl100k"],
+  "runs": [
+    {
+      "max_source": 0,
+      "report_sha256": "7f623b19461f28ccedbb975c656e1a095b524227d935506e32a9611f61ff2d72",
+      "baseline": {
+        "positive": {"solved": 10, "positive_tasks": 10, "calls": 26, "failed_calls": 0, "cl100k": 7590, "cl100k_per_solved": 759.0, "estimated_units": 9641, "units_per_solved": 964.1, "local_fallback_tasks": 9, "mean_precision": 0.306, "mean_recall": 1.0, "facts_by_origin": {"memory": {"shown": 20, "required": 20}, "status": {"shown": 3, "required": 3}, "code": {"shown": 9, "required": 9}}, "brief_over_budget": 0, "brief_over_budget_cl100k": 0},
+        "controls": {"passed": 1, "total": 3, "memories_surfaced": 19, "estimated_units": 1798, "cl100k": 1389, "failed": ["N02", "N03"]},
+        "tasks": [
+          {"id":"T01","kind":"positive","lang":"en","resolved":true,"cl100k":981,"estimated_units":1259,"calls":[["context",0,72,1885,16,473],["get",0,44,936,19,243],["grep",0,30,98,9,22],["read",0,71,371,19,111],["grep",0,30,234,10,59]],"surfaced":5,"relevant_shown":2,"precision":0.4,"recall":1.0,"facts_shown":4,"missing":[]},
+          {"id":"T02","kind":"positive","lang":"de","resolved":true,"cl100k":633,"estimated_units":818,"calls":[["context",0,79,2139,21,543],["grep",0,28,202,10,59]],"surfaced":6,"relevant_shown":2,"precision":0.333333,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T03","kind":"positive","lang":"en","resolved":true,"cl100k":851,"estimated_units":1087,"calls":[["context",0,77,1962,16,514],["get",0,44,866,18,225],["grep",0,36,271,10,68]],"surfaced":6,"relevant_shown":2,"precision":0.333333,"recall":1.0,"facts_shown":4,"missing":[]},
+          {"id":"T04","kind":"positive","lang":"de","resolved":true,"cl100k":612,"estimated_units":791,"calls":[["context",0,73,2129,20,542],["grep",0,33,133,11,39]],"surfaced":7,"relevant_shown":1,"precision":0.142857,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T05","kind":"positive","lang":"en","resolved":true,"cl100k":959,"estimated_units":1139,"calls":[["context",0,67,2012,15,528],["grep",0,28,205,10,52],["read",0,72,1024,19,335]],"surfaced":6,"relevant_shown":3,"precision":0.5,"recall":1.0,"facts_shown":4,"missing":[]},
+          {"id":"T06","kind":"positive","lang":"de","resolved":true,"cl100k":1254,"estimated_units":1589,"calls":[["context",0,72,1770,18,465],["get",0,44,526,19,152],["search",0,67,1684,16,435],["grep",0,32,564,11,138]],"surfaced":8,"relevant_shown":2,"precision":0.25,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T07","kind":"positive","lang":"en","resolved":true,"cl100k":650,"estimated_units":858,"calls":[["context",0,72,2214,17,563],["grep",0,32,254,10,60]],"surfaced":8,"relevant_shown":1,"precision":0.125,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T08","kind":"positive","lang":"de","resolved":true,"cl100k":594,"estimated_units":733,"calls":[["context",0,76,1989,22,533],["grep",0,37,93,12,27]],"surfaced":7,"relevant_shown":2,"precision":0.285714,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T09","kind":"positive","lang":"en","resolved":true,"cl100k":538,"estimated_units":691,"calls":[["context",0,65,1814,16,462],["grep",0,34,154,12,48]],"surfaced":5,"relevant_shown":2,"precision":0.4,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T10","kind":"positive","lang":"de","resolved":true,"cl100k":518,"estimated_units":676,"calls":[["context",0,64,1960,17,501]],"surfaced":7,"relevant_shown":2,"precision":0.285714,"recall":1.0,"facts_shown":2,"missing":[]},
+          {"id":"N01","kind":"negative","lang":"en","resolved":true,"cl100k":427,"estimated_units":546,"calls":[["context",0,62,1573,16,411]],"surfaced":6,"forbidden_surfaced":[]},
+          {"id":"N02","kind":"negative","lang":"de","resolved":false,"cl100k":547,"estimated_units":721,"calls":[["context",0,65,2095,18,529]],"surfaced":7,"forbidden_surfaced":["HoldDuration 0"]},
+          {"id":"N03","kind":"negative","lang":"en","resolved":false,"cl100k":415,"estimated_units":531,"calls":[["context",0,81,1512,18,397]],"surfaced":6,"forbidden_surfaced":["LogOnboardingFunnelStepEvent"]}
+        ]
+      },
+      "candidate": {
+        "positive": {"solved": 10, "positive_tasks": 10, "calls": 22, "failed_calls": 0, "cl100k": 4869, "cl100k_per_solved": 486.9, "estimated_units": 6389, "units_per_solved": 638.9, "local_fallback_tasks": 9, "mean_precision": 0.9, "mean_recall": 1.0, "facts_by_origin": {"memory": {"shown": 20, "required": 20}, "status": {"shown": 3, "required": 3}, "code": {"shown": 9, "required": 9}}, "brief_over_budget": 0, "brief_over_budget_cl100k": 0},
+        "controls": {"passed": 3, "total": 3, "memories_surfaced": 0, "estimated_units": 193, "cl100k": 151, "failed": []},
+        "tasks": [
+          {"id":"T01","kind":"positive","lang":"en","resolved":true,"cl100k":585,"estimated_units":782,"calls":[["brief",0,80,1427,18,337],["grep",0,30,98,9,22],["read",0,71,371,19,111],["grep",0,30,234,10,59]],"surfaced":2,"relevant_shown":2,"precision":1.0,"recall":1.0,"facts_shown":4,"missing":[]},
+          {"id":"T02","kind":"positive","lang":"de","resolved":true,"cl100k":439,"estimated_units":583,"calls":[["brief",0,87,1428,23,347],["grep",0,28,202,10,59]],"surfaced":2,"relevant_shown":2,"precision":1.0,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T03","kind":"positive","lang":"en","resolved":true,"cl100k":421,"estimated_units":583,"calls":[["brief",0,85,1351,18,325],["grep",0,36,271,10,68]],"surfaced":2,"relevant_shown":2,"precision":1.0,"recall":1.0,"facts_shown":4,"missing":[]},
+          {"id":"T04","kind":"positive","lang":"de","resolved":true,"cl100k":323,"estimated_units":423,"calls":[["brief",0,81,1018,22,251],["grep",0,33,133,11,39]],"surfaced":2,"relevant_shown":1,"precision":0.5,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T05","kind":"positive","lang":"en","resolved":true,"cl100k":1011,"estimated_units":1255,"calls":[["brief",0,75,2354,17,578],["grep",0,28,205,10,52],["read",0,72,1024,19,335]],"surfaced":3,"relevant_shown":3,"precision":1.0,"recall":1.0,"facts_shown":4,"missing":[]},
+          {"id":"T06","kind":"positive","lang":"de","resolved":true,"cl100k":383,"estimated_units":517,"calls":[["brief",0,80,873,20,214],["grep",0,32,564,11,138]],"surfaced":2,"relevant_shown":2,"precision":1.0,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T07","kind":"positive","lang":"en","resolved":true,"cl100k":257,"estimated_units":355,"calls":[["brief",0,80,694,19,168],["grep",0,32,254,10,60]],"surfaced":1,"relevant_shown":1,"precision":1.0,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T08","kind":"positive","lang":"de","resolved":true,"cl100k":642,"estimated_units":831,"calls":[["brief",0,84,2277,24,579],["grep",0,37,93,12,27]],"surfaced":4,"relevant_shown":2,"precision":0.5,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T09","kind":"positive","lang":"en","resolved":true,"cl100k":414,"estimated_units":526,"calls":[["brief",0,73,1310,18,336],["grep",0,34,154,12,48]],"surfaced":2,"relevant_shown":2,"precision":1.0,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T10","kind":"positive","lang":"de","resolved":true,"cl100k":394,"estimated_units":534,"calls":[["brief",0,72,1529,19,375]],"surfaced":2,"relevant_shown":2,"precision":1.0,"recall":1.0,"facts_shown":2,"missing":[]},
+          {"id":"N01","kind":"negative","lang":"en","resolved":true,"cl100k":49,"estimated_units":62,"calls":[["brief",0,70,114,18,31]],"surfaced":0,"forbidden_surfaced":[]},
+          {"id":"N02","kind":"negative","lang":"de","resolved":true,"cl100k":51,"estimated_units":63,"calls":[["brief",0,73,114,20,31]],"surfaced":0,"forbidden_surfaced":[]},
+          {"id":"N03","kind":"negative","lang":"en","resolved":true,"cl100k":51,"estimated_units":68,"calls":[["brief",0,89,114,20,31]],"surfaced":0,"forbidden_surfaced":[]}
+        ]
+      }
+    },
+    {
+      "max_source": 3,
+      "report_sha256": "4ddfb24ab3df2a1f7be0b3e132e3f230a5ca95c69871c1338ab3ad65f7180be9",
+      "baseline": {
+        "positive": {"solved": 10, "positive_tasks": 10, "calls": 26, "failed_calls": 0, "cl100k": 7619, "cl100k_per_solved": 761.9, "estimated_units": 9641, "units_per_solved": 964.1, "local_fallback_tasks": 9, "mean_precision": 0.306, "mean_recall": 1.0, "facts_by_origin": {"memory": {"shown": 20, "required": 20}, "status": {"shown": 3, "required": 3}, "code": {"shown": 9, "required": 9}}, "brief_over_budget": 0, "brief_over_budget_cl100k": 0},
+        "controls": {"passed": 1, "total": 3, "memories_surfaced": 19, "estimated_units": 1798, "cl100k": 1407, "failed": ["N02", "N03"]},
+        "tasks": [
+          {"id":"T01","kind":"positive","lang":"en","resolved":true,"cl100k":985,"estimated_units":1259,"calls":[["context",0,72,1885,16,478],["get",0,44,936,19,242],["grep",0,30,98,9,22],["read",0,71,371,19,111],["grep",0,30,234,10,59]],"surfaced":5,"relevant_shown":2,"precision":0.4,"recall":1.0,"facts_shown":4,"missing":[]},
+          {"id":"T02","kind":"positive","lang":"de","resolved":true,"cl100k":637,"estimated_units":818,"calls":[["context",0,79,2139,21,547],["grep",0,28,202,10,59]],"surfaced":6,"relevant_shown":2,"precision":0.333333,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T03","kind":"positive","lang":"en","resolved":true,"cl100k":854,"estimated_units":1087,"calls":[["context",0,77,1962,16,517],["get",0,44,866,17,226],["grep",0,36,271,10,68]],"surfaced":6,"relevant_shown":2,"precision":0.333333,"recall":1.0,"facts_shown":4,"missing":[]},
+          {"id":"T04","kind":"positive","lang":"de","resolved":true,"cl100k":617,"estimated_units":791,"calls":[["context",0,73,2129,20,547],["grep",0,33,133,11,39]],"surfaced":7,"relevant_shown":1,"precision":0.142857,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T05","kind":"positive","lang":"en","resolved":true,"cl100k":955,"estimated_units":1139,"calls":[["context",0,67,2012,15,524],["grep",0,28,205,10,52],["read",0,72,1024,19,335]],"surfaced":6,"relevant_shown":3,"precision":0.5,"recall":1.0,"facts_shown":4,"missing":[]},
+          {"id":"T06","kind":"positive","lang":"de","resolved":true,"cl100k":1264,"estimated_units":1589,"calls":[["context",0,72,1770,18,474],["get",0,44,526,20,153],["search",0,67,1684,16,434],["grep",0,32,564,11,138]],"surfaced":8,"relevant_shown":2,"precision":0.25,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T07","kind":"positive","lang":"en","resolved":true,"cl100k":653,"estimated_units":858,"calls":[["context",0,72,2214,17,566],["grep",0,32,254,10,60]],"surfaced":8,"relevant_shown":1,"precision":0.125,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T08","kind":"positive","lang":"de","resolved":true,"cl100k":589,"estimated_units":733,"calls":[["context",0,76,1989,22,528],["grep",0,37,93,12,27]],"surfaced":7,"relevant_shown":2,"precision":0.285714,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T09","kind":"positive","lang":"en","resolved":true,"cl100k":541,"estimated_units":691,"calls":[["context",0,65,1814,16,465],["grep",0,34,154,12,48]],"surfaced":5,"relevant_shown":2,"precision":0.4,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T10","kind":"positive","lang":"de","resolved":true,"cl100k":524,"estimated_units":676,"calls":[["context",0,64,1960,17,507]],"surfaced":7,"relevant_shown":2,"precision":0.285714,"recall":1.0,"facts_shown":2,"missing":[]},
+          {"id":"N01","kind":"negative","lang":"en","resolved":true,"cl100k":433,"estimated_units":546,"calls":[["context",0,62,1573,16,417]],"surfaced":6,"forbidden_surfaced":[]},
+          {"id":"N02","kind":"negative","lang":"de","resolved":false,"cl100k":551,"estimated_units":721,"calls":[["context",0,65,2095,18,533]],"surfaced":7,"forbidden_surfaced":["HoldDuration 0"]},
+          {"id":"N03","kind":"negative","lang":"en","resolved":false,"cl100k":423,"estimated_units":531,"calls":[["context",0,81,1512,18,405]],"surfaced":6,"forbidden_surfaced":["LogOnboardingFunnelStepEvent"]}
+        ]
+      },
+      "candidate": {
+        "positive": {"solved": 10, "positive_tasks": 10, "calls": 33, "failed_calls": 0, "cl100k": 6353, "cl100k_per_solved": 635.3, "estimated_units": 8200, "units_per_solved": 820.0, "local_fallback_tasks": 9, "mean_precision": 0.9, "mean_recall": 1.0, "facts_by_origin": {"memory": {"shown": 20, "required": 20}, "status": {"shown": 3, "required": 3}, "code": {"shown": 9, "required": 9}}, "brief_over_budget": 0, "brief_over_budget_cl100k": 0},
+        "controls": {"passed": 3, "total": 3, "memories_surfaced": 0, "estimated_units": 193, "cl100k": 151, "failed": []},
+        "tasks": [
+          {"id":"T01","kind":"positive","lang":"en","resolved":true,"cl100k":733,"estimated_units":981,"calls":[["brief",0,80,1427,18,338],["source",0,95,500,25,122],["grep",0,30,98,9,22],["read",0,71,371,19,111],["grep",0,30,234,10,59]],"surfaced":2,"relevant_shown":2,"precision":1.0,"recall":1.0,"facts_shown":4,"missing":[]},
+          {"id":"T02","kind":"positive","lang":"de","resolved":true,"cl100k":774,"estimated_units":981,"calls":[["brief",0,87,1428,23,351],["source",0,88,556,24,156],["source",0,101,444,25,126],["grep",0,28,202,10,59]],"surfaced":2,"relevant_shown":2,"precision":1.0,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T03","kind":"positive","lang":"en","resolved":true,"cl100k":583,"estimated_units":783,"calls":[["brief",0,85,1351,18,326],["source",0,88,508,23,138],["grep",0,36,271,10,68]],"surfaced":2,"relevant_shown":2,"precision":1.0,"recall":1.0,"facts_shown":4,"missing":[]},
+          {"id":"T04","kind":"positive","lang":"de","resolved":true,"cl100k":462,"estimated_units":591,"calls":[["brief",0,81,1018,22,250],["source",0,88,413,23,117],["grep",0,33,133,11,39]],"surfaced":2,"relevant_shown":1,"precision":0.5,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T05","kind":"positive","lang":"en","resolved":true,"cl100k":1274,"estimated_units":1576,"calls":[["brief",0,75,2354,17,576],["source",0,96,389,25,105],["source",0,94,380,25,110],["grep",0,28,205,10,52],["read",0,72,1024,19,335]],"surfaced":3,"relevant_shown":3,"precision":1.0,"recall":1.0,"facts_shown":4,"missing":[]},
+          {"id":"T06","kind":"positive","lang":"de","resolved":true,"cl100k":384,"estimated_units":517,"calls":[["brief",0,80,873,20,215],["grep",0,32,564,11,138]],"surfaced":2,"relevant_shown":2,"precision":1.0,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T07","kind":"positive","lang":"en","resolved":true,"cl100k":368,"estimated_units":485,"calls":[["brief",0,80,694,19,172],["source",0,102,287,26,81],["grep",0,32,254,10,60]],"surfaced":1,"relevant_shown":1,"precision":1.0,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T08","kind":"positive","lang":"de","resolved":true,"cl100k":898,"estimated_units":1140,"calls":[["brief",0,84,2277,24,576],["source",0,94,307,25,88],["source",0,88,431,24,122],["grep",0,37,93,12,27]],"surfaced":4,"relevant_shown":2,"precision":0.5,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T09","kind":"positive","lang":"en","resolved":true,"cl100k":488,"estimated_units":612,"calls":[["brief",0,73,1310,18,335],["source",0,89,168,25,50],["grep",0,34,154,12,48]],"surfaced":2,"relevant_shown":2,"precision":1.0,"recall":1.0,"facts_shown":3,"missing":[]},
+          {"id":"T10","kind":"positive","lang":"de","resolved":true,"cl100k":389,"estimated_units":534,"calls":[["brief",0,72,1529,19,370]],"surfaced":2,"relevant_shown":2,"precision":1.0,"recall":1.0,"facts_shown":2,"missing":[]},
+          {"id":"N01","kind":"negative","lang":"en","resolved":true,"cl100k":49,"estimated_units":62,"calls":[["brief",0,70,114,18,31]],"surfaced":0,"forbidden_surfaced":[]},
+          {"id":"N02","kind":"negative","lang":"de","resolved":true,"cl100k":51,"estimated_units":63,"calls":[["brief",0,73,114,20,31]],"surfaced":0,"forbidden_surfaced":[]},
+          {"id":"N03","kind":"negative","lang":"en","resolved":true,"cl100k":51,"estimated_units":68,"calls":[["brief",0,89,114,20,31]],"surfaced":0,"forbidden_surfaced":[]}
+        ]
+      }
+    }
+  ]
+}

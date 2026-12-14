@@ -21,6 +21,8 @@ With a query, each JSON result has a `score` and a short list of `match_reasons`
 | Exact words | Each distinct term scores once in its strongest field. Tags and titles rank ahead of file paths, body text and memory kind. Common words such as `server` carry less weight. |
 | Phrase | Consecutive query words in a single field earn a bonus. Punctuation separates words. |
 | Concept | Related German and English terms and Roblox APIs earn credit once per shared concept. Broad categories such as storage and movement carry less weight than specific signals such as a request budget or speed. |
+| Ambiguity | A term with several specific meanings, such as `ownership`, contributes less than an unambiguous match. |
+| Coverage | A note that matches multiple distinct parts of a question earns a bonus. Repeated synonyms for one concept count once. |
 | Rarity | A word or concept that appears in fewer notes earns more credit. Frequency counts use the selected notes in each scope separately and the bonus has a cap. |
 | Often paired | Repeated local associations can retrieve a note without a direct match. These results rank below literal matches. |
 | Feedback | Each net helpful vote adds four points, each net unhelpful vote subtracts four. The total adjustment is capped at twelve points in either direction. A vote alone cannot make an unrelated note match. |

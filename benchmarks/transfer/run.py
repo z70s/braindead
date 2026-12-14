@@ -45,11 +45,15 @@ def evaluate(cli, data, command, field):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    exe = parser.parse_args().binary.resolve()
+    parser.add_argument("--dataset", choices=("transfer-1", "blind-2"), default="transfer-1")
+    args = parser.parse_args()
+    exe = args.binary.resolve()
     if not exe.is_file():
         parser.error(f"not a file: {exe}")
-    fixture = HERE / "cases.json"
+    fixture = HERE / ("cases.json" if args.dataset == "transfer-1" else "blind-2.json")
     data = json.loads(fixture.read_text(encoding="utf-8"))
+    if data["dataset_version"] != args.dataset:
+        raise BenchError("Unexpected transfer dataset version")
     print(f"{data['dataset_version']}  SHA256  cases={file_sha256(fixture)}  binary={file_sha256(exe)}")
     with tempfile.TemporaryDirectory(prefix="bd-transfer-") as tmp:
         game, home = Path(tmp) / "game", Path(tmp) / "home"

@@ -4,7 +4,7 @@
 use crate::store::{Entry, Store};
 use anyhow::Result;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 const STOP: &[&str] = &[
@@ -77,6 +77,7 @@ const OPPOSITES: &[(&str, &str)] = &[
 const STALE_DAYS: i64 = 90;
 
 fn is_number(w: &str) -> bool {
+    let w = w.strip_prefix('-').unwrap_or(w);
     w.starts_with(|c: char| c.is_ascii_digit()) && w.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 
@@ -103,12 +104,21 @@ fn words(text: &str) -> Vec<String> {
         .to_lowercase()
         .replace(['’', '`'], "'")
         .replace("n't", " not");
-    lower
-        .split(|c: char| !(c.is_alphanumeric() || c == '.'))
-        .map(|w| w.trim_matches('.'))
-        .filter(|w| !w.is_empty())
-        .map(str::to_owned)
-        .collect()
+    let mut result = vec![];
+    for part in lower.split(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '-'))) {
+        let part = part.trim_matches('.');
+        if part.starts_with('-') && is_number(part) {
+            result.push(part.to_owned());
+        } else {
+            result.extend(
+                part.split('-')
+                    .map(|w| w.trim_matches('.'))
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_owned),
+            );
+        }
+    }
+    result
 }
 
 /// Case, punctuation and whitespace insensitive form used for exact duplicates.
@@ -221,10 +231,17 @@ fn same_subject(shared: usize, ratio: f64) -> bool {
 }
 
 fn same_value(a: &str, b: &str) -> bool {
-    match (a.parse::<f64>(), b.parse::<f64>()) {
-        (Ok(x), Ok(y)) if a.matches('.').count() <= 1 && b.matches('.').count() <= 1 => x == y,
-        _ => a == b,
+    // Keep dotted versions literal and avoid rounding large IDs through f64.
+    fn decimal(value: &str) -> (bool, &str, &str) {
+        let digits = value.trim_start_matches('-');
+        let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+        let whole = whole.trim_start_matches('0');
+        let fraction = fraction.trim_end_matches('0');
+        let negative = value.starts_with('-') && !(whole.is_empty() && fraction.is_empty());
+        (negative, whole, fraction)
     }
+    a == b
+        || (a.matches('.').count() <= 1 && b.matches('.').count() <= 1 && decimal(a) == decimal(b))
 }
 
 fn numbers_match(a: &Number, b: &Number) -> bool {
@@ -344,17 +361,20 @@ fn compare(a: &Clause, b: &Clause, opposites: &[(String, String)]) -> Option<Sig
 }
 
 struct Profile {
+    title: Clause,
     clauses: Vec<Clause>,
     /// Stems of title and text, numbers included, for near duplicates.
     bag: BTreeSet<String>,
     norm: String,
+    comparisons: [String; 2],
 }
 
 fn profile(e: &Entry) -> Profile {
-    let mut clauses: Vec<Clause> = sentences(&e.text).iter().map(|s| clause(s)).collect();
-    clauses.push(clause(&e.title));
+    let clauses: Vec<Clause> = sentences(&e.text).iter().map(|s| clause(s)).collect();
+    let title = clause(&e.title);
     let bag = clauses
         .iter()
+        .chain([&title])
         .flat_map(|c| {
             c.content
                 .iter()
@@ -363,9 +383,17 @@ fn profile(e: &Entry) -> Profile {
         })
         .collect();
     Profile {
+        title,
         clauses,
         bag,
         norm: normalized(&e.text),
+        // Word normalization drops Luau comparisons. A changed operator
+        // rules out a copy without assuming the two expressions conflict.
+        comparisons: [&e.title, &e.text].map(|s| {
+            s.chars()
+                .filter(|&c| matches!(c, '<' | '>' | '=' | '~'))
+                .collect()
+        }),
     }
 }
 
@@ -380,12 +408,16 @@ fn jaccard(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f64 {
 }
 
 fn conflict(a: &Profile, b: &Profile, opposites: &[(String, String)]) -> Option<Signal> {
+    // Shared text and headings cannot establish a disagreement. Comparing
+    // them against individual clauses can invent one, e.g. "Doors" vs
+    // "Do not open doors" when both notes use that heading.
     if a.norm == b.norm {
-        return None;
+        return compare(&a.title, &b.title, opposites);
     }
     let mut best: Option<Signal> = None;
-    for x in &a.clauses {
-        for y in &b.clauses {
+    let titles_differ = a.title.raw != b.title.raw;
+    for x in a.clauses.iter().chain(titles_differ.then_some(&a.title)) {
+        for y in b.clauses.iter().chain(titles_differ.then_some(&b.title)) {
             // Every conflict requires at least one shared subject word.
             if x.content.is_disjoint(&y.content) {
                 continue;
@@ -399,26 +431,6 @@ fn conflict(a: &Profile, b: &Profile, opposites: &[(String, String)]) -> Option<
         }
     }
     best
-}
-
-struct Groups(Vec<usize>);
-
-impl Groups {
-    fn find(&mut self, i: usize) -> usize {
-        let parent = self.0[i];
-        if parent == i {
-            return i;
-        }
-        let root = self.find(parent);
-        self.0[i] = root;
-        root
-    }
-    fn join(&mut self, a: usize, b: usize) {
-        let (x, y) = (self.find(a), self.find(b));
-        if x != y {
-            self.0[x.max(y)] = x.min(y);
-        }
-    }
 }
 
 /// Best entry to keep: most net helpful votes, then most links, then newest, then id.
@@ -441,14 +453,10 @@ fn cluster_view(members: &[&Entry], exact: bool) -> Value {
     let keep = keeper(members);
     let scopes: BTreeSet<&str> = members.iter().map(|e| e.scope.as_str()).collect();
     let kinds: BTreeSet<&str> = members.iter().map(|e| e.kind.as_str()).collect();
-    let advice = if scopes.len() > 1 {
-        "Compare these entries separately in each scope. Keep personal notes out of shared summaries.".to_owned()
-    } else {
-        format!(
-            "Keep {} if it is still accurate. Compare the originals, their tags, links and sources before changing either entry.",
-            keep.id
-        )
-    };
+    let advice = format!(
+        "Keep {} if it is still accurate. Compare the originals, their tags, links and sources before changing either entry.",
+        keep.id
+    );
     json!({
         "match": if exact {"exact"} else {"near"},
         "ids": members.iter().map(|e| &e.id).collect::<Vec<_>>(),
@@ -471,10 +479,11 @@ pub fn report(entries: &[Entry], root: &Path, warnings: Vec<String>) -> Value {
     let opposites = opposite_stems();
     let profiles: Vec<Profile> = entries.iter().map(profile).collect();
     let mut conflicts = vec![];
-    let mut groups = Groups((0..entries.len()).collect());
+    let mut clusters: Vec<Vec<usize>> = vec![];
     let mut similar = 0;
-    for i in 0..entries.len() {
-        for j in i + 1..entries.len() {
+    for j in 0..entries.len() {
+        let mut matches = vec![false; j];
+        for i in 0..j {
             let (a, b) = (&entries[i], &entries[j]);
             let (pa, pb) = (&profiles[i], &profiles[j]);
             let likeness = jaccard(&pa.bag, &pb.bag);
@@ -493,28 +502,34 @@ pub fn report(entries: &[Entry], root: &Path, warnings: Vec<String>) -> Value {
                     "subject": s.subject,
                     "evidence": s.evidence,
                     "linked": linked,
-                    "advice": if linked {
+                    "advice": if a.scope != b.scope {
+                        "Verify each memory in its own scope. Both may apply in different contexts. Keep personal notes out of shared summaries."
+                    } else if linked {
                         "These memories are linked, which may mean one supersedes the other. Confirm and update the outdated text."
                     } else {
                         "Check both against the current scripts and tests, then update or delete the outdated one, or link them when both hold in different situations."
                     },
                 }));
-            } else if (!pa.norm.is_empty() && pa.norm == pb.norm)
-                || (likeness >= 0.8 && pa.bag.len().min(pb.bag.len()) >= 3)
+            } else if a.scope == b.scope
+                && pa.comparisons == pb.comparisons
+                && ((!pa.norm.is_empty() && pa.norm == pb.norm)
+                    || (likeness >= 0.8 && pa.bag.len().min(pb.bag.len()) >= 3))
             {
-                groups.join(i, j);
+                matches[i] = true;
             } else if likeness >= 0.3 {
                 similar += 1;
             }
         }
-    }
-    let mut clusters: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for i in 0..entries.len() {
-        let root = groups.find(i);
-        clusters.entry(root).or_default().push(i);
+        // Similarity isn't transitive. A third, less specific note must
+        // never pull a conflicting pair into the same group.
+        if let Some(cluster) = clusters.iter_mut().find(|c| c.iter().all(|&i| matches[i])) {
+            cluster.push(j);
+        } else {
+            clusters.push(vec![j]);
+        }
     }
     let duplicates: Vec<Value> = clusters
-        .values()
+        .iter()
         .filter(|m| m.len() > 1)
         .map(|m| {
             let exact = m.iter().all(|&i| profiles[i].norm == profiles[m[0]].norm);
@@ -526,14 +541,17 @@ pub fn report(entries: &[Entry], root: &Path, warnings: Vec<String>) -> Value {
     for e in entries {
         let status = e.status(root);
         let old = age_days(e)
-            .filter(|d| *d > STALE_DAYS && matches!(e.kind.as_str(), "handoff" | "task"));
+            .filter(|d| *d >= STALE_DAYS && matches!(e.kind.as_str(), "handoff" | "task"));
         let reason = match (status, old) {
             ("changed", _) => format!(
                 "Linked file {} changed since this was saved",
                 e.path.as_deref().unwrap_or("")
             ),
             ("unavailable", _) => {
-                format!("Linked file {} is missing", e.path.as_deref().unwrap_or(""))
+                format!(
+                    "Linked file {} is unavailable",
+                    e.path.as_deref().unwrap_or("")
+                )
             }
             (_, Some(days)) => format!("Open {} untouched for {days} days", e.kind),
             _ => continue,
@@ -727,6 +745,28 @@ mod tests {
     }
 
     #[test]
+    fn numeric_conflicts_keep_signs_and_large_identifiers() {
+        for texts in [
+            ["Wind speed is 10.", "Wind speed is -10."],
+            ["Asset id 9007199254740992", "Asset id 9007199254740993"],
+        ] {
+            let v = review(&texts);
+            assert_eq!(kinds(&v), ["numeric"]);
+            assert_eq!(v["summary"]["duplicate_clusters"], 0);
+        }
+        assert!(same_value("-01.20", "-1.2"));
+        assert!(same_value("-0", "0.00"));
+        assert!(!same_value("1.2.0", "1.2"));
+    }
+
+    #[test]
+    fn changed_comparisons_are_not_copies() {
+        let v = review(&["Enabled when zoom == 0.", "Enabled when zoom ~= 0."]);
+        assert_eq!(v["summary"]["duplicate_clusters"], 0);
+        assert!(kinds(&v).is_empty());
+    }
+
+    #[test]
     fn opposites_and_double_negation() {
         let v = review(&[
             "Enable StreamingEnabled on the race map.",
@@ -769,6 +809,100 @@ mod tests {
         assert_eq!(d[0]["match"], "near");
         assert!(d[0]["advice"].as_str().unwrap().starts_with("Keep"));
         assert!(kinds(&v).is_empty());
+    }
+
+    #[test]
+    fn equal_bodies_do_not_hide_opposite_titles_or_conflict_with_themselves() {
+        let body = "Enable gate in the lobby. Disable gate in the arena.";
+        let entries = [
+            entry(&id(1), "rule", "Enable gate", body),
+            entry(&id(2), "rule", "Disable gate", body),
+            entry(&id(3), "rule", "Enable gate!", body),
+        ];
+        let v = report(&entries, Path::new("."), vec![]);
+        assert_eq!(kinds(&v), ["opposite", "opposite"]);
+        assert_eq!(
+            v["conflicts"][0]["evidence"],
+            json!(["Enable gate", "Disable gate"])
+        );
+        assert_eq!(v["duplicates"][0]["ids"], json!([id(1), id(3)]));
+    }
+
+    #[test]
+    fn repeated_heading_does_not_negate_the_body() {
+        let entries = [
+            entry(&id(1), "rule", "Doors", "Do not open doors."),
+            entry(&id(2), "rule", "Doors", "Do not open doors automatically."),
+        ];
+        let v = report(&entries, Path::new("."), vec![]);
+        assert!(kinds(&v).is_empty());
+    }
+
+    #[test]
+    fn near_copy_cannot_bridge_two_conflicting_values() {
+        let v = review(&[
+            "Race map max players 12",
+            "Race map max players",
+            "Race map max players 8",
+        ]);
+        assert_eq!(kinds(&v), ["numeric"]);
+        assert_eq!(v["conflicts"][0]["ids"], json!([id(1), id(3)]));
+        assert_eq!(v["summary"]["duplicate_clusters"], 1);
+        assert_eq!(v["duplicates"][0]["ids"], json!([id(1), id(2)]));
+    }
+
+    #[test]
+    fn review_keeps_copies_in_separate_scopes() {
+        let mut entries = vec![
+            entry(&id(1), "rule", "Routing", "Keep routing local."),
+            entry(
+                "l-0000000000000002",
+                "rule",
+                "Routing",
+                "Keep routing local.",
+            ),
+            entry(
+                "g-0000000000000003",
+                "rule",
+                "Routing",
+                "Keep routing local.",
+            ),
+            entry(&id(4), "rule", "Routing", "Keep routing local"),
+        ];
+        let v = report(&entries, Path::new("."), vec![]);
+        assert_eq!(v["summary"]["duplicate_clusters"], 1);
+        assert_eq!(v["duplicates"][0]["ids"], json!([id(1), id(4)]));
+        assert_eq!(v["duplicates"][0]["scopes"], json!(["project"]));
+        assert_eq!(unique(&mut entries), 1);
+
+        entries[1].text = "Do not keep routing local.".into();
+        let v = report(&entries, Path::new("."), vec![]);
+        assert_eq!(v["conflicts"][0]["scopes"], json!(["project", "private"]));
+        assert!(
+            v["conflicts"][0]["advice"]
+                .as_str()
+                .unwrap()
+                .contains("own scope")
+        );
+    }
+
+    #[test]
+    fn stale_after_ninety_full_days_only_for_tasks_and_handoffs() {
+        let now = chrono::Utc::now();
+        let mut entries = [
+            entry(&id(1), "task", "Task", "Check pricing"),
+            entry(&id(2), "handoff", "Next", "Verify shop"),
+            entry(&id(3), "rule", "Rule", "Use receipts"),
+            entry(&id(4), "task", "Newer", "Check lobby"),
+        ];
+        for e in &mut entries {
+            e.updated = (now - chrono::Duration::days(90)).to_rfc3339();
+        }
+        entries[3].updated = (now - chrono::Duration::days(89)).to_rfc3339();
+        let v = report(&entries, Path::new("."), vec![]);
+        assert_eq!(v["summary"]["stale"], 2);
+        assert_eq!(v["stale"][0]["id"], id(1));
+        assert_eq!(v["stale"][1]["id"], id(2));
     }
 
     #[test]

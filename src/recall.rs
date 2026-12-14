@@ -105,6 +105,28 @@ playtest playtests multiplayer mehrspieler testen testlauf
 
 type Concepts = BTreeSet<&'static str>;
 
+// Each concept found in a text, with the ambiguity of the most precise word
+// that produced it. A word listed under several specific concepts, such as
+// "queue" (request budget or matchmaking) or "ownership" (session lock or
+// network owner), names only one of them, so each reading counts less. A broad
+// category next to one specific signal is a deliberate pairing, not ambiguity.
+type Found = BTreeMap<&'static str, usize>;
+
+fn add(out: &mut Found, set: &Concepts) {
+    let readings = set.iter().filter(|c| !broad_concept(c)).count().max(1);
+    for &concept in set {
+        let slot = out.entry(concept).or_insert(readings);
+        *slot = (*slot).min(readings);
+    }
+}
+
+fn merge(out: &mut Found, other: Found) {
+    for (concept, readings) in other {
+        let slot = out.entry(concept).or_insert(readings);
+        *slot = (*slot).min(readings);
+    }
+}
+
 static ALIASES: LazyLock<HashMap<String, Concepts>> = LazyLock::new(|| {
     let mut aliases: HashMap<String, Concepts> = HashMap::new();
     for line in VOCABULARY.trim().lines() {
@@ -208,16 +230,16 @@ fn filler(word: &str) -> bool {
         })
 }
 
-fn part(word: &str, out: &mut Concepts) -> bool {
+fn part(word: &str, out: &mut Found) -> bool {
     if let Some(found) = lookup(word) {
-        out.extend(found);
+        add(out, found);
         return true;
     }
     filler(word)
 }
 
 // A German modifier is often a bare verb stem: Speicher-fehler, Lade-zeit.
-fn modifier(word: &str, out: &mut Concepts) -> bool {
+fn modifier(word: &str, out: &mut Found) -> bool {
     if part(word, out) {
         return true;
     }
@@ -226,7 +248,7 @@ fn modifier(word: &str, out: &mut Concepts) -> bool {
     }
     for suffix in ["en", "n"] {
         if let Some(found) = ALIASES.get(&format!("{word}{suffix}")) {
-            out.extend(found);
+            add(out, found);
             return true;
         }
     }
@@ -236,10 +258,10 @@ fn modifier(word: &str, out: &mut Concepts) -> bool {
 // Every part of a compound must be known, so an unknown modifier such as the
 // "work" in "workshop" never lends its head's concept to the whole word. One
 // level of nesting covers three-part words such as Spielerkollisionsgruppen.
-fn split(word: &str, depth: u8, out: &mut Concepts) -> bool {
+fn split(word: &str, depth: u8, out: &mut Found) -> bool {
     for i in (3..=word.len().saturating_sub(3)).rev() {
         let (left, right) = word.split_at(i);
-        let mut found = Concepts::new();
+        let mut found = Found::new();
         // Only recurse after recognizing a prefix. Retrying every unknown
         // prefix recursively would make unrelated identifiers expensive.
         if !modifier(left, &mut found) {
@@ -249,20 +271,20 @@ fn split(word: &str, depth: u8, out: &mut Concepts) -> bool {
             part(r, &mut found) || (depth > 0 && r.len() >= 7 && split(r, depth - 1, &mut found))
         };
         if tail(right) || right.strip_prefix('s').is_some_and(tail) {
-            out.extend(found);
+            merge(out, found);
             return true;
         }
     }
     false
 }
 
-fn expand(word: &str, out: &mut Concepts) {
+fn expand(word: &str, out: &mut Found) {
     if word.len() > 56 {
         return;
     }
     let word = fold(word);
     if let Some(found) = lookup(&word) {
-        out.extend(found);
+        add(out, found);
         return;
     }
     // Weak German participles: gesperrt, getestet. Strong ones such as
@@ -272,7 +294,7 @@ fn expand(word: &str, out: &mut Concepts) {
         && inner.len() >= 4
         && let Some(found) = lookup(inner)
     {
-        out.extend(found);
+        add(out, found);
         return;
     }
     if word.len() >= 7 && word.is_ascii() {
@@ -280,8 +302,8 @@ fn expand(word: &str, out: &mut Concepts) {
     }
 }
 
-fn concepts(terms: &HashSet<String>, sequence: &[String]) -> Concepts {
-    let mut out = Concepts::new();
+fn concepts(terms: &HashSet<String>, sequence: &[String]) -> Found {
+    let mut out = Found::new();
     for term in terms {
         if !stop(term) {
             expand(term, &mut out);
@@ -294,7 +316,7 @@ fn concepts(terms: &HashSet<String>, sequence: &[String]) -> Concepts {
             if slice.iter().map(String::len).sum::<usize>() <= 48
                 && let Some(found) = ALIASES.get(&slice.concat())
             {
-                out.extend(found);
+                add(&mut out, found);
             }
         }
     }
@@ -313,7 +335,7 @@ fn stop(word: &str) -> bool {
         nicht kein keine keinen mehr nur noch dann aber hier dort beim vom ins am denn mal da
         eigentlich jemand mein meine meiner meines mir mich dir dich du er sie uns unser unsere
         dein deine sein seine seinem seinen ihr ihm ihn wo woran wieso weshalb wodurch wofür
-        wozu womit worauf ob bis seit über unter durch gegen ohne zwischen jeder jede jedes alle
+        wozu womit worauf ob bis seit über unter durch gegen ohne zwischen wegen jeder jede jedes alle
         alles etwas nichts viele sehr hat haben hatte war waren bin bist seid will willst möchte
         muss müssen darf soll sollte sollten passiert funktioniert klappt schon gerade jetzt
         not no did doesn don isn didn wasn aren won cannot t s its there then than have has had
@@ -358,12 +380,22 @@ fn tokens(text: &str) -> HashSet<String> {
 
 struct Query {
     terms: BTreeSet<String>,
-    concepts: Concepts,
+    concepts: Found,
     phrase: Vec<String>,
+    // One entry per distinct content word: its literal terms and concepts.
+    parts: Vec<(BTreeSet<String>, Found)>,
 }
 
 impl Query {
     fn new(raw: &str) -> Self {
+        let mut query = Self::parse(raw);
+        if query.phrase.len() > 1 {
+            query.parts = query.query_parts(raw);
+        }
+        query
+    }
+
+    fn parse(raw: &str) -> Self {
         let phrase: Vec<_> = words(raw).map(str::to_lowercase).collect();
         let mut tokens = tokens(raw);
         // Avoid searching for unrelated Server or Service fragments when the
@@ -371,23 +403,47 @@ impl Query {
         if phrase.len() == 1 && ALIASES.contains_key(&phrase[0]) {
             tokens.retain(|t| t == &phrase[0]);
         }
-        let concepts = concepts(&tokens, &phrase);
+        let meanings = concepts(&tokens, &phrase);
         let mut terms: BTreeSet<_> = tokens.into_iter().collect();
         if terms.iter().any(|t| !stop(t)) {
             terms.retain(|t| !stop(t));
         }
         Self {
             terms,
-            concepts,
+            concepts: meanings,
             phrase,
+            parts: Vec::new(),
         }
+    }
+
+    fn query_parts(&self, raw: &str) -> Vec<(BTreeSet<String>, Found)> {
+        let mut parts = Vec::new();
+        let mut seen = HashSet::new();
+        for word in words(raw) {
+            let lower = word.to_lowercase();
+            if stop(&lower) || !seen.insert(lower) {
+                continue;
+            }
+            let pieces = tokens(word);
+            let literals: BTreeSet<_> = pieces
+                .iter()
+                .filter(|t| self.terms.contains(*t))
+                .cloned()
+                .collect();
+            let found = concepts(&pieces, &[]);
+            if !literals.is_empty() || !found.is_empty() {
+                parts.push((literals, found));
+            }
+        }
+        parts
     }
 }
 
 pub(crate) fn signals(raw: &str) -> BTreeSet<String> {
-    let q = Query::new(raw);
+    // File and symbol matching only needs signals, not ranking evidence.
+    let q = Query::parse(raw);
     let mut keys = q.terms;
-    keys.extend(q.concepts.into_iter().map(|name| format!("@{name}")));
+    keys.extend(q.concepts.into_keys().map(|name| format!("@{name}")));
     keys
 }
 
@@ -499,6 +555,37 @@ pub(crate) fn broad_concept(concept: &str) -> bool {
     )
 }
 
+// Words that appear in almost every Roblox note. They still match, but count
+// little and never cover a part of the question by themselves.
+pub(crate) fn generic(term: &str) -> bool {
+    matches!(
+        term,
+        "server"
+            | "client"
+            | "clients"
+            | "character"
+            | "object"
+            | "script"
+            | "scripts"
+            | "skript"
+            | "skripte"
+            | "use"
+            | "using"
+            | "new"
+            | "make"
+            | "create"
+            | "add"
+            | "set"
+            | "run"
+            | "check"
+            | "data"
+            | "daten"
+            | "shared"
+            | "local"
+            | "code"
+    )
+}
+
 fn score<'q>(entry: &Entry, query: &'q Query, related: &[String]) -> Match<'q> {
     let mut result = Match::default();
     if query.terms.is_empty() {
@@ -538,36 +625,7 @@ fn score<'q>(entry: &Entry, query: &'q Query, related: &[String]) -> Match<'q> {
             if !terms.contains(term) {
                 return true;
             }
-            let points = if matches!(
-                term,
-                "server"
-                    | "client"
-                    | "clients"
-                    | "character"
-                    | "object"
-                    | "script"
-                    | "scripts"
-                    | "skript"
-                    | "skripte"
-                    | "use"
-                    | "using"
-                    | "new"
-                    | "make"
-                    | "create"
-                    | "add"
-                    | "set"
-                    | "run"
-                    | "check"
-                    | "data"
-                    | "daten"
-                    | "shared"
-                    | "local"
-                    | "code"
-            ) {
-                weight / 3
-            } else {
-                weight
-            };
+            let points = if generic(term) { weight / 3 } else { weight };
             result.evidence.push((Signal::Literal(term), points));
             if result.reasons.len() < 4 {
                 result.reasons.push(format!("{field}: {term}"));
@@ -575,9 +633,12 @@ fn score<'q>(entry: &Entry, query: &'q Query, related: &[String]) -> Match<'q> {
             false
         });
         if !query.concepts.is_empty() {
-            for concept in concepts(&terms, &sequence) {
-                if query.concepts.contains(concept) {
-                    matched.entry(concept).or_insert(weight);
+            for (concept, readings) in concepts(&terms, &sequence) {
+                if let Some(&asked) = query.concepts.get(concept) {
+                    // The less certain side decides how much the match counts.
+                    let readings = readings.max(asked);
+                    let slot = matched.entry(concept).or_insert((weight, readings));
+                    slot.1 = slot.1.min(readings);
                 }
             }
         }
@@ -585,17 +646,63 @@ fn score<'q>(entry: &Entry, query: &'q Query, related: &[String]) -> Match<'q> {
             pair = related.iter().find(|word| terms.contains(*word));
         }
     }
-    for (concept, weight) in matched {
-        result.evidence.push((
-            Signal::Concept(concept),
-            if broad_concept(concept) {
-                weight * 2 / 5
-            } else {
-                weight * 4 / 5
-            },
-        ));
+    for (&concept, &(weight, readings)) in &matched {
+        let base = if broad_concept(concept) {
+            weight * 2 / 5
+        } else {
+            weight * 4 / 5
+        };
+        // One reading keeps everything, two keep two thirds, three keep half.
+        let points = base * 2 / (1 + readings.min(5) as i32);
+        result.evidence.push((Signal::Concept(concept), points));
         if result.reasons.len() < 4 {
             result.reasons.push(format!("concept: {concept}"));
+        }
+    }
+    // Prefer a note that answers several distinct parts of the question over
+    // one that repeats a single part. Only distinct specific signals count:
+    // broad categories and generic words do not, and two words with the same
+    // meaning, such as "dies" and "respawn", cover one part, not two. A part
+    // with a specific concept is identified by that meaning alone, so its
+    // literal spelling cannot cover it a second time.
+    if query.parts.len() > 1 {
+        let mut used = HashSet::new();
+        let mut covered = 0usize;
+        for (literals, found) in &query.parts {
+            let meanings: Vec<_> = found
+                .keys()
+                .filter(|c| !broad_concept(c))
+                .map(|&c| Signal::Concept(c))
+                .collect();
+            let candidates = if meanings.is_empty() {
+                literals
+                    .iter()
+                    .filter(|term| !generic(term))
+                    .map(|term| Signal::Literal(term.as_str()))
+                    .collect()
+            } else {
+                meanings
+            };
+            let hit = candidates.into_iter().find(|signal| {
+                !used.contains(signal)
+                    && match signal {
+                        Signal::Concept(c) => matched.contains_key(c),
+                        Signal::Literal(_) => result.evidence.iter().any(|(s, _)| s == signal),
+                    }
+            });
+            if let Some(signal) = hit {
+                used.insert(signal);
+                covered += 1;
+            }
+        }
+        if covered > 1 {
+            result.score += 40 * (covered - 1).min(3) as i32;
+            if result.reasons.len() < 4 {
+                result.reasons.push(format!(
+                    "covers {covered} of {} query parts",
+                    query.parts.len()
+                ));
+            }
         }
     }
     if result.score == 0
