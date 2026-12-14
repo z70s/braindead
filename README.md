@@ -4,13 +4,13 @@
 
 Braindead connects saved decisions to Luau source, follows dependencies across your game and selects regression checks for the files you change.
 
-On [10 scripted retrieval tasks](#token-cost) with local search, `brief` used **35% fewer tokens per solved task** than `context` in 0.3.0, including follow-up calls. In [multi-file repair trials](benchmarks/agents/RESULTS.md), direct lookup with the same project notes cost less.
+On [10 scripted retrieval tasks](#token-cost), `brief` in build `f67e4f4` used **35% fewer tokens per solved task** than `context` in 0.3.0, including local search and follow-ups. In [multi-file repair trials](benchmarks/agents/RESULTS.md), direct lookup with the same project notes used fewer tokens.
 
 [Download the latest release](https://github.com/z70s/braindead/releases/latest) · [Agent guide](docs/agents.md) · [Try Parcel Shop](#try-parcel-shop)
 
 ## Set up your game
 
-Download the [release archive](https://github.com/z70s/braindead/releases) for Windows x64, macOS (Apple silicon or Intel) or Linux x64. Verify its SHA-256 digest against `SHA256SUMS`, extract the whole archive and add its folder to `PATH`.
+Download the [0.8.0 archive](https://github.com/z70s/braindead/releases/tag/v0.8.0) for Windows x64, macOS (Apple silicon or Intel) or Linux x64. Verify its SHA-256 digest against `SHA256SUMS`, extract the whole archive and add its folder to `PATH`.
 
 To build from source, use Rust 1.90 or later and `cargo build --release --locked`.
 
@@ -28,15 +28,19 @@ Choose one interface and keep it pointed at the same game directory.
 
 ### CLI and JSON
 
-An agent with shell access can start in the game directory with one request.
+In 0.8.0, CLI data commands print one compact JSON object to stdout by default. From the game directory, start with one request.
 
 ```sh
-braindead --json brief --query "parcel pricing" --budget 900
+braindead brief --query "parcel pricing" --budget 900
 ```
 
-Data commands now print compact JSON by default in source builds. Keep `--json` for compatibility with 0.7.0. Check the exit code and parse JSON errors from stderr.
+A brief can include relevant memories, symbols, dependencies and tests. Follow returned paths directly. Search the named file for the exact symbol or read 8–16 lines around the match. Widen the search if a note is stale or a dependency is uncertain.
 
-A brief can include relevant memories, symbols, dependencies and tests. The budget limits compact JSON to three UTF-8 bytes per unit. Actual token counts depend on the tokenizer. If `partial` is true, follow the relevant `next` hint.
+The budget limits compact JSON to three UTF-8 bytes per unit. Actual token counts depend on the tokenizer. If `partial` is true, follow the relevant `next` hint.
+
+**Upgrading scripts from 0.7.0?** Keep `--json` for scripts that run on both versions. If you parsed text from `list`, `search` or `context` without a budget, read the JSON fields `results`, `total` and `warnings` instead.
+
+Check the exit code and read [JSON errors](docs/agents.md#parse-cli-results-and-errors) from stderr. Help and version output stay plain text. `trace-module` emits Luau by default. Use `--json` to wrap it in JSON. `test` forwards Renium output.
 
 ### MCP over stdio
 
@@ -67,7 +71,7 @@ For other stdio clients, launch `braindead --root /path/to/game mcp`. Pass these
 Install the extracted folder with [Renium](https://github.com/Superwheat/renium). Replace the example archive folder and project path with your own.
 
 ```sh
-rbx plugin install ./braindead-0.7.0-windows-x64
+rbx plugin install ./braindead-0.8.0-windows-x64
 rbx --project renium.project.jsonc --output-mode json braindead brief --query "parcel pricing" --budget 900
 ```
 
@@ -80,8 +84,8 @@ Copy [Parcel Shop](examples/parcel-shop/) including its hidden `.braindead` dire
 ### Find the rule
 
 ```sh
-braindead --json brief --query "Pricing.quote bulk discount" --budget 900
-braindead --json source --path src/server/Pricing.luau --line 18 --limit 18
+braindead brief --query "Pricing.quote bulk discount" --budget 900
+braindead source --path src/server/Pricing.luau --line 19 --limit 16
 ```
 
 The brief finds the saved fix **Bulk discount rounds down**, locates `Pricing.quote` at line 22 and shows that `ShopService` imports `Pricing`.
@@ -91,9 +95,9 @@ The brief finds the saved fix **Bulk discount rounds down**, locates `Pricing.qu
 ### Trace the change and check the result
 
 ```sh
-braindead --json impact --path src/shared/ItemCatalog.luau --depth 3
-braindead --json plan --changed src/shared/ItemCatalog.luau
-braindead --json results --query parcel_shop
+braindead impact --path src/shared/ItemCatalog.luau --depth 3
+braindead plan --changed src/shared/ItemCatalog.luau
+braindead results --query parcel_shop
 ```
 
 `impact` traces `ItemCatalog → Pricing → ShopService → ShopService.spec`. The first plan selects every configured test, here just `parcel_shop`, because there is no baseline yet. A fresh copy has no private run history.
@@ -107,13 +111,13 @@ Before an authorized Studio run, review all `plan` pages and confirm the Studio 
 Save the next step in the example project. A new agent session can retrieve it with `context`.
 
 ```sh
-braindead --json save --kind handoff --title "Parcel pricing" --text "Run parcel_shop after a price change."
-braindead --json context --query "Parcel pricing"
+braindead save --kind handoff --title "Parcel pricing" --text "Run parcel_shop after a price change."
+braindead context --query "Parcel pricing"
 ```
 
 ## Token cost
 
-Both workflows solved all 10 synthetic Roblox retrieval tasks with the same local search policy. The table shows medians across three runs. We counted command inputs, outputs, follow-ups and local reads using `cl100k_base`.
+Both workflows solved all 10 retrieval tasks in one synthetic Roblox game with the same local search policy. The table shows medians across three runs. We counted command inputs, outputs, follow-ups and local reads using `cl100k_base`.
 
 | Workflow | Calls | Tokens per solved task |
 | --- | ---: | ---: |
@@ -122,9 +126,9 @@ Both workflows solved all 10 synthetic Roblox retrieval tasks with the same loca
 
 Requesting source excerpts first took 38 calls and 733.4 tokens per solved task versus 26 calls and 761.6 for the control.
 
-In [24 agent runs across three multi-file repairs](benchmarks/agents/RESULTS.md), every first patch passed the Lune checks. Starting with `brief` used 29.5% more tool tokens than local lookup by default and 3.2% more when both groups were asked to target their reads. Both groups could consult the same project notes.
+In [24 agent runs across three multi-file repairs](benchmarks/agents/RESULTS.md), every first patch passed the Lune checks. Starting with `brief` in build `f67e4f4` used 29.5% more tool tokens than local lookup by default and 3.2% more when both groups were asked to target their reads. Both groups could consult the same project notes.
 
-The [retrieval benchmark](benchmarks/context/RESULTS.md#precision-build) covers one small game. It excludes model reasoning, shared prompts and MCP overhead. [Repeat the comparison](benchmarks/context/RESULTS.md#reproduce).
+Both studies predate 0.8.0 and exclude model reasoning, shared prompts and MCP overhead. [See the retrieval measurements](benchmarks/context/RESULTS.md#precision-build) or [repeat the comparison](benchmarks/context/RESULTS.md#reproduce).
 
 ## What your agent remembers
 

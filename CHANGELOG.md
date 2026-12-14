@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 - **Breaking change.** CLI data commands now print compact JSON by default.
   Scripts that parsed the text from `list`, `search` or `context` should
@@ -11,7 +11,10 @@
   lookup. The updated agent guide recommends following returned paths
   directly. Run `braindead init --agents` to refresh unmodified guides.
 - When a query identifies a method, `brief` skips symbols that matched
-  only its module name. Use `--path` to focus on a specific file.
+  only its module name. For equally ranked connections it prefers links
+  between matched files, reducing repeated import details.
+- Failed `regress --run` reports can now identify a Renium bridge timeout
+  or a previous Play session still in progress. [Reason codes](docs/regression.md#play-session-failures).
 - Build the MCP tool catalog once per server and omit repeated default
   schema declarations. Both text and structured results remain available.
 

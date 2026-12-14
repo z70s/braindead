@@ -5,7 +5,11 @@
 // scripted JSON report chosen per check through BRAINDEAD_STUB_<check>:
 // pass (default), fail, abort (no report, exit 3), unconfirmed (exit 0 but no
 // `until`) or mismatch (exit 0, ok and `until.ok` true, but `until.condition`
-// names a different check than the one that was asked for). BRAINDEAD_STUB_TOUCH names a file it appends to during the run.
+// names a different check than the one that was asked for). The modes busy,
+// bridge, bridge_start, generic_timeout and stop_timeout print no report and
+// write a Renium-shaped JSON error document to stderr, exit 1, the way
+// `rbx --output-mode json test` reports play-start and other failures.
+// BRAINDEAD_STUB_TOUCH names a file it appends to during the run.
 use std::{env, fs::OpenOptions, io::Write, process::exit};
 
 const RAW: &str = "STUB_RAW_SENTINEL_d41c";
@@ -64,9 +68,44 @@ fn main() {
             println!(r#"{{"ok":true,"raw":"{RAW}"}}"#);
             exit(0)
         }
+        "busy" => error(&format!(
+            "Studio did not start the play session after 3 attempts: Studio refused the start: Failed to start the test because a previous one is still in progress.. Check the Edit window for a dialog, or run rbx status {RAW}"
+        )),
+        "bridge" => error(&format!(
+            "Bridge response timed out awaiting startStopPlay on port 8781 after 2.0s {RAW}"
+        )),
+        "bridge_start" => error(&format!(
+            r#"Timed out waiting for the play session to start; last status: {{"error":"Bridge response timed out awaiting startStopPlay on port 8781 after 1.1s"}}, connected bridges: [{{"pid":28056,"placeName":"{RAW}.rbxlx"}}]"#
+        )),
+        "generic_timeout" => error(&format!(
+            "Bridge response timed out awaiting executeLuau on port 8781 after 2.0s {RAW}"
+        )),
+        "stop_timeout" => error(&format!(
+            r#"Studio did not finish stopping after the plugin stop request; last status: {{"error":"Bridge response timed out awaiting startStopPlay on port 8781 after 2.0s {RAW}"}}"#
+        )),
         _ => {
             eprintln!("{RAW} aborted");
             exit(3)
         }
     }
+}
+
+/// A Renium JSON error document on stderr, nothing on stdout, exit 1.
+fn error(message: &str) -> ! {
+    let doc = format!("{{\"error\":{},\"ok\":false}}", json_string(message));
+    eprintln!("{doc}");
+    exit(1)
+}
+
+fn json_string(s: &str) -> String {
+    let mut out = String::from('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }

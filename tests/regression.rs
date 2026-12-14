@@ -564,3 +564,51 @@ fn an_empty_selection_without_rbx_on_path_writes_no_success_evidence() {
     assert_eq!(g.results(), evidence);
     assert_eq!(g.calls().len(), launched);
 }
+
+#[test]
+fn known_play_start_failures_are_named_without_raw_output_or_retries() {
+    for (mode, code) in [
+        ("busy", Some("play_start_previous_in_progress")),
+        ("bridge", Some("play_bridge_timeout")),
+        ("bridge_start", Some("play_bridge_timeout")),
+        // Generic timeouts and stop failures stay unnamed.
+        ("generic_timeout", None),
+        ("stop_timeout", None),
+        ("abort", None),
+    ] {
+        let g = Game::new();
+        g.default_tests(&[]);
+        let run = g.run(&[("AChainPassed", mode)], None);
+        assert_eq!(run["passed"], false, "{mode}: {run}");
+        assert_eq!(run["accepted"], false, "{mode}");
+        assert_eq!(run["accept"], "tests_failed", "{mode}");
+        let a = &run["results"][0];
+        assert_eq!(a["id"], "a_chain");
+        assert_eq!(a["outcome"], "failed", "{mode}");
+        assert_eq!(a["passed"], false, "{mode}");
+        let mut expected = vec!["exit_nonzero", "report_not_json"];
+        expected.extend(code);
+        assert_eq!(a["reasons"], json!(expected), "{mode}: {a}");
+        // One launch per test: no retry, and the next test still runs.
+        assert_eq!(run["results"][1]["outcome"], "passed", "{mode}");
+        assert_eq!(g.calls().len(), 2, "{mode}");
+
+        let rows = g.results();
+        let record = rows["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["fields"]["test"] == "a_chain")
+            .unwrap();
+        assert_eq!(record["fields"]["reason"], json!(expected), "{mode}");
+        // Neither the message nor the identifiers in it are kept anywhere.
+        for text in [run.to_string(), rows.to_string()] {
+            assert!(!text.contains(RAW), "{mode}");
+            assert!(!text.contains("port 8781"), "{mode}");
+            assert!(!text.contains("still in progress"), "{mode}");
+        }
+        assert!(!contains(&g.root(), RAW), "{mode}");
+        assert!(!contains(&g.home, RAW), "{mode}");
+        assert_eq!(g.plan()["baseline"], "none", "{mode}");
+    }
+}

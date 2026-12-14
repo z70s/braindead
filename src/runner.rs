@@ -10,7 +10,9 @@
 //! confirmation, every result was recorded, and a fresh scan still yields the
 //! planned digest. Each test result and the run summary are stored as private
 //! `playtest` memories with a structured first line, `braindead-regression 1`.
-//! No votes are cast and no raw Renium output is kept.
+//! No votes are cast and no raw Renium output is kept: stderr is read only to
+//! map two known Renium play-start failures onto fixed reason codes (see
+//! [`play_start_diagnostic`]), then dropped.
 use crate::{
     Args,
     intel::{self, mapping},
@@ -30,6 +32,8 @@ use std::{
 pub const MARKER: &str = "braindead-regression 1";
 const TAG: &str = "braindead-regression";
 const MAX_REPORT: usize = 8 * 1024 * 1024;
+// Renium's JSON error documents are a few hundred bytes; anything larger is not one.
+const MAX_STDERR: usize = 64 * 1024;
 const MAX_NAME: usize = 64;
 const MAX_LISTED_PATHS: usize = 8;
 const MAX_SUMMARY_TESTS: usize = 32;
@@ -190,30 +194,94 @@ enum Report {
     ReadFailed,
 }
 
-/// Reads at most `MAX_REPORT` bytes and keeps draining the rest, so Renium can
+/// Reads at most `cap` bytes and keeps draining the rest, so Renium can
 /// always finish and stop Play instead of blocking on a full pipe.
-fn bounded(mut pipe: impl Read) -> Report {
-    let mut report = Vec::new();
+fn capped(mut pipe: impl Read, cap: usize) -> Result<Vec<u8>, Report> {
+    let mut data = Vec::new();
     let mut chunk = [0; 16384];
     let mut oversized = false;
     loop {
         match pipe.read(&mut chunk) {
             Ok(0) => break,
-            Ok(n) if report.len() + n <= MAX_REPORT => report.extend_from_slice(&chunk[..n]),
+            Ok(n) if data.len() + n <= cap => data.extend_from_slice(&chunk[..n]),
             Ok(_) => oversized = true,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => return Report::ReadFailed,
+            Err(_) => return Err(Report::ReadFailed),
         }
     }
     if oversized {
-        return Report::Oversized;
+        return Err(Report::Oversized);
     }
-    serde_json::from_slice(&report).map_or(Report::NotJson, Report::Json)
+    Ok(data)
+}
+
+fn bounded(pipe: impl Read) -> Report {
+    match capped(pipe, MAX_REPORT) {
+        Ok(report) => serde_json::from_slice(&report).map_or(Report::NotJson, Report::Json),
+        Err(failed) => failed,
+    }
+}
+
+// Exact Renium 0.6.x wording, taken from real `rbx --output-mode json test`
+// error documents. Each needle is matched only at a fixed place in the
+// top-level `error` string, never anywhere in the output.
+const START_NOT_STARTED: &str = "Studio did not start the play session after ";
+const PREVIOUS_IN_PROGRESS: &str = " attempts: Studio refused the start: Failed to start the test because a previous one is still in progress.";
+const START_TIMED_OUT: &str =
+    "Timed out waiting for the play session to start; last status: {\"error\":\"";
+const BRIDGE_START_STOP: &str = "Bridge response timed out awaiting startStopPlay on port ";
+
+/// Maps a Renium JSON error document (`{"error":"...","ok":false}`) onto a
+/// fixed reason code when it is one of the two known play-start failures:
+///
+/// * `play_start_previous_in_progress`: Studio refused to start Play because
+///   it still considered an earlier play session in progress.
+/// * `play_bridge_timeout`: the Studio bridge did not answer the
+///   `startStopPlay` request, either as the whole error or as the last status
+///   of a play session that never started.
+///
+/// Everything else, other bridge timeouts, `until` timeouts and failures while
+/// stopping Play included, gets no code. Only the returned constant is ever
+/// kept; the message, which can name ports, process ids, places and runtime
+/// ids, is not.
+fn play_start_diagnostic(doc: &Value) -> Option<&'static str> {
+    let doc = doc.as_object()?;
+    if doc.get("ok") != Some(&Value::Bool(false)) {
+        return None;
+    }
+    let error = doc.get("error")?.as_str()?;
+    if let Some(rest) = error.strip_prefix(START_NOT_STARTED) {
+        let attempts = rest.find(' ').map_or(rest, |end| &rest[..end]);
+        return (!attempts.is_empty()
+            && attempts.bytes().all(|b| b.is_ascii_digit())
+            && rest[attempts.len()..].starts_with(PREVIOUS_IN_PROGRESS))
+        .then_some("play_start_previous_in_progress");
+    }
+    let status = error.strip_prefix(START_TIMED_OUT).unwrap_or(error);
+    status
+        .starts_with(BRIDGE_START_STOP)
+        .then_some("play_bridge_timeout")
+}
+
+/// Reads stderr as one Renium JSON error document; anything else yields nothing.
+fn stderr_diagnostic(stderr: &[u8]) -> Option<&'static str> {
+    serde_json::from_slice::<Value>(stderr)
+        .ok()
+        .and_then(|doc| play_start_diagnostic(&doc))
 }
 
 /// Pure decision: a pass needs exit 0, a recognised report without failure
 /// signals and a positive confirmation of exactly our `--until` wait.
-fn classify(expected: &str, success: bool, exit: Option<i32>, report: Report) -> Outcome {
+/// A known play-start failure in the error document (stdout first, then
+/// stderr) only adds a diagnostic code to a run that already failed with a
+/// non-zero exit; it never decides whether a run passes.
+fn classify(
+    expected: &str,
+    success: bool,
+    exit: Option<i32>,
+    report: Report,
+    stderr: &[u8],
+) -> Outcome {
     let mut out = Outcome {
         launched: true,
         exit,
@@ -222,6 +290,11 @@ fn classify(expected: &str, success: bool, exit: Option<i32>, report: Report) ->
     if !success {
         out.reasons.push("exit_nonzero");
     }
+    let diagnostic = match &report {
+        Report::Json(value) => play_start_diagnostic(value),
+        _ => None,
+    }
+    .or_else(|| stderr_diagnostic(stderr));
     match report {
         Report::ReadFailed => out.reasons.push("read_failed"),
         Report::Oversized => out.reasons.push("report_oversized"),
@@ -247,6 +320,9 @@ fn classify(expected: &str, success: bool, exit: Option<i32>, report: Report) ->
         },
     }
     out.passed = out.reasons.is_empty();
+    if !success && let Some(code) = diagnostic {
+        out.reasons.push(code);
+    }
     out
 }
 
@@ -260,8 +336,9 @@ fn launch(exe: &Path, root: &Path, test: &Planned) -> Outcome {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         // Raw Studio diagnostics can contain player identifiers and would
-        // break the single-document error stream used by JSON clients.
-        .stderr(Stdio::null())
+        // break the single-document error stream used by JSON clients, so
+        // stderr is captured, reduced to a fixed code and dropped.
+        .stderr(Stdio::piped())
         .spawn();
     let Ok(mut child) = child else {
         return Outcome {
@@ -269,14 +346,29 @@ fn launch(exe: &Path, root: &Path, test: &Planned) -> Outcome {
             ..Default::default()
         };
     };
+    // Drain stderr concurrently so neither pipe can block Renium.
+    let stderr = child
+        .stderr
+        .take()
+        .map(|pipe| std::thread::spawn(move || capped(pipe, MAX_STDERR).unwrap_or_default()));
     let report = match child.stdout.take() {
         Some(pipe) => bounded(pipe),
         None => Report::ReadFailed,
     };
     // Never kill: Renium stops Play itself once its own --timeout expires.
-    match child.wait() {
-        Ok(status) => classify(&test.expression(), status.success(), status.code(), report),
-        Err(_) => classify(&test.expression(), false, None, report),
+    let status = child.wait();
+    let stderr = stderr
+        .and_then(|reader| reader.join().ok())
+        .unwrap_or_default();
+    match status {
+        Ok(status) => classify(
+            &test.expression(),
+            status.success(),
+            status.code(),
+            report,
+            &stderr,
+        ),
+        Err(_) => classify(&test.expression(), false, None, report, &stderr),
     }
 }
 
@@ -613,24 +705,25 @@ mod tests {
     fn classification_needs_exit_zero_and_our_positive_until() {
         let ok =
             || Report::Json(json!({"ok":true,"until":{"ok":true,"condition":"shared.OK == true"}}));
-        assert!(!classify("shared.Other == true", true, Some(0), ok()).passed);
+        assert!(!classify("shared.Other == true", true, Some(0), ok(), b"").passed);
         assert!(
             !classify(
                 "shared.OK == true",
                 true,
                 Some(0),
-                Report::Json(json!({"ok":true,"until":{"ok":true}}))
+                Report::Json(json!({"ok":true,"until":{"ok":true}})),
+                b""
             )
             .passed
         );
-        assert!(classify("shared.OK == true", true, Some(0), ok()).passed);
+        assert!(classify("shared.OK == true", true, Some(0), ok(), b"").passed);
         assert_eq!(
-            classify("shared.OK == true", false, Some(1), ok()).reasons,
+            classify("shared.OK == true", false, Some(1), ok(), b"").reasons,
             ["exit_nonzero"]
         );
-        assert!(!classify("shared.OK == true", true, Some(0), Report::NotJson).passed);
-        assert!(!classify("shared.OK == true", true, Some(0), Report::Oversized).passed);
-        assert!(!classify("shared.OK == true", true, Some(0), Report::ReadFailed).passed);
+        assert!(!classify("shared.OK == true", true, Some(0), Report::NotJson, b"").passed);
+        assert!(!classify("shared.OK == true", true, Some(0), Report::Oversized, b"").passed);
+        assert!(!classify("shared.OK == true", true, Some(0), Report::ReadFailed, b"").passed);
         for report in [
             json!({"ok":true}),
             json!({"ok":true,"untilConsole":{"matched":true}}),
@@ -645,7 +738,8 @@ mod tests {
                     "shared.OK == true",
                     true,
                     Some(0),
-                    Report::Json(report.clone())
+                    Report::Json(report.clone()),
+                    b""
                 )
                 .passed,
                 "{report}"
@@ -671,5 +765,125 @@ mod tests {
         assert_eq!(v["outcome"], "failed");
         assert!(v.get("unknown").is_none());
         assert!(parse("Recorded today. braindead-regression 1").is_none());
+    }
+
+    // Shapes of real `rbx --output-mode json test` error documents; the port,
+    // pid, place and runtime id stand in for the identifiers Renium prints.
+    const BUSY: &str = r#"{"error":"Studio did not start the play session after 3 attempts: Studio refused the start: Failed to start the test because a previous one is still in progress.. Check the Edit window for a dialog, or run rbx status","ok":false}"#;
+    const BRIDGE: &str = r#"{"error":"Bridge response timed out awaiting startStopPlay on port 8781 after 2.0s","ok":false}"#;
+    const BRIDGE_START: &str = r#"{"error":"Timed out waiting for the play session to start; last status: {\"error\":\"Bridge response timed out awaiting startStopPlay on port 8781 after 1.1s\"}, connected bridges: [{\"pid\":28056,\"placeName\":\"Secret.rbxlx\",\"runtimeId\":\"2655458b-9460-40ec-b66c-88b93dab9cf6\"}]","ok":false}"#;
+
+    fn diag(doc: &str) -> Option<&'static str> {
+        play_start_diagnostic(&serde_json::from_str(doc).unwrap())
+    }
+
+    #[test]
+    fn known_play_start_failures_get_fixed_codes() {
+        assert_eq!(diag(BUSY), Some("play_start_previous_in_progress"));
+        assert_eq!(diag(BRIDGE), Some("play_bridge_timeout"));
+        assert_eq!(diag(BRIDGE_START), Some("play_bridge_timeout"));
+        // The usual case: nothing on stdout, the error document on stderr.
+        for (doc, code) in [
+            (BUSY, "play_start_previous_in_progress"),
+            (BRIDGE, "play_bridge_timeout"),
+            (BRIDGE_START, "play_bridge_timeout"),
+        ] {
+            let stderr = format!("{doc}\r\n");
+            let out = classify(
+                "shared.OK == true",
+                false,
+                Some(1),
+                Report::NotJson,
+                stderr.as_bytes(),
+            );
+            assert!(!out.passed && out.launched);
+            assert_eq!(out.reasons, ["exit_nonzero", "report_not_json", code]);
+            // The same document on stdout is recognised as well, once.
+            let out = classify(
+                "shared.OK == true",
+                false,
+                Some(1),
+                Report::Json(serde_json::from_str(doc).unwrap()),
+                stderr.as_bytes(),
+            );
+            assert!(!out.passed);
+            assert_eq!(out.reasons.last(), Some(&code));
+            assert_eq!(out.reasons.iter().filter(|r| **r == code).count(), 1);
+        }
+    }
+
+    #[test]
+    fn generic_timeouts_and_other_errors_get_no_play_start_code() {
+        for doc in [
+            // Other bridge requests time out too; they say nothing about Play.
+            r#"{"error":"Bridge response timed out awaiting executeLuau on port 8781 after 2.0s","ok":false}"#,
+            r#"{"error":"Bridge response timed out awaiting getStudioChangeState on port 8781 after 2.0s","ok":false}"#,
+            r#"{"error":"Bridge response timed out before sending startStopPlay","ok":false}"#,
+            // A play session that never started for another reason.
+            r#"{"error":"Timed out waiting for the play session to start; last status: {\"error\":\"Bridge response timed out awaiting executeLuau on port 8781 after 1.1s\"}","ok":false}"#,
+            r#"{"error":"Timed out waiting for the play session to start; last status: {\"playing\":false} Bridge response timed out awaiting startStopPlay on port 1","ok":false}"#,
+            // Stopping, not starting, timed out.
+            r#"{"error":"Studio did not finish stopping after the plugin stop request; last status: {\"error\":\"Bridge response timed out awaiting startStopPlay on port 8781 after 2.0s\"}","ok":false}"#,
+            r#"{"ok":false,"stopped":{"error":"Studio did not finish stopping after the plugin stop request; last status: {\"error\":\"Bridge response timed out awaiting startStopPlay on port 8781 after 2.0s\"}"}}"#,
+            // Studio refused for a different reason, or the attempts are not a count.
+            r#"{"error":"Studio did not start the play session after 3 attempts: Studio refused the start: Place is not saved","ok":false}"#,
+            r#"{"error":"Studio did not start the play session after x attempts: Studio refused the start: Failed to start the test because a previous one is still in progress.","ok":false}"#,
+            // The phrase in a quoted log line or the wrong place.
+            r#"{"error":"Script error: a previous one is still in progress","ok":false}"#,
+            r#"{"error":"Lua: Bridge response timed out awaiting startStopPlay on port 1","ok":false}"#,
+            r#"{"message":"Bridge response timed out awaiting startStopPlay on port 1","ok":false}"#,
+            // An until timeout is a test result, not a start failure.
+            r#"{"ok":false,"until":{"ok":false,"timedOut":true}}"#,
+            r#"{"error":"Bridge response timed out awaiting startStopPlay on port 1","ok":true}"#,
+            r#"{"error":"Bridge response timed out awaiting startStopPlay on port 1"}"#,
+            r#"["Bridge response timed out awaiting startStopPlay on port 1"]"#,
+        ] {
+            assert_eq!(diag(doc), None, "{doc}");
+            let out = classify(
+                "shared.OK == true",
+                false,
+                Some(1),
+                Report::NotJson,
+                doc.as_bytes(),
+            );
+            assert_eq!(out.reasons, ["exit_nonzero", "report_not_json"], "{doc}");
+        }
+        // Plain text, several documents, or an oversized stream are not one document.
+        for stderr in [
+            "error: Bridge response timed out awaiting startStopPlay on port 1".to_owned(),
+            format!("{BRIDGE}\n{BUSY}"),
+            format!("warning\n{BUSY}"),
+        ] {
+            assert_eq!(stderr_diagnostic(stderr.as_bytes()), None, "{stderr}");
+        }
+    }
+
+    #[test]
+    fn diagnostics_never_change_whether_a_test_passes() {
+        let ok =
+            || Report::Json(json!({"ok":true,"until":{"ok":true,"condition":"shared.OK == true"}}));
+        // A pass stays a pass without a code, whatever stderr says.
+        let out = classify("shared.OK == true", true, Some(0), ok(), BUSY.as_bytes());
+        assert!(out.passed && out.reasons.is_empty());
+        // Exit 0 without confirmation fails as before, without a start code.
+        let out = classify(
+            "shared.OK == true",
+            true,
+            Some(0),
+            Report::Json(json!({"ok":true})),
+            BRIDGE.as_bytes(),
+        );
+        assert!(!out.passed);
+        assert_eq!(out.reasons, ["verification_failed", "until_not_confirmed"]);
+        // A failed exit with a positive report still fails; the code only explains it.
+        let out = classify("shared.OK == true", false, Some(1), ok(), BUSY.as_bytes());
+        assert!(!out.passed);
+        assert_eq!(
+            out.reasons,
+            ["exit_nonzero", "play_start_previous_in_progress"]
+        );
+        // Oversized stderr yields nothing.
+        let big = vec![b' '; MAX_STDERR + 1];
+        assert!(capped(&big[..], MAX_STDERR).is_err());
     }
 }

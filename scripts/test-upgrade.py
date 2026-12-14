@@ -2,7 +2,8 @@
 """Verify an offline Parcel Shop upgrade from Braindead 0.3.0 through 0.6.0.
 
 Supply a native executable or an extracted package directory for each release.
-Pass --v07 to continue the same game through 0.7.0 (index schema 4).
+Pass --v07 to continue the same game through 0.7.0 (index schema 4), and
+--v08 after --v07 to continue through 0.8.0 (warm reuse of schema 4).
 Runs in an isolated temporary directory using only the Python standard library.
 """
 
@@ -17,9 +18,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "examples" / "parcel-shop"
-SCHEMAS = {"0.3.0": 1, "0.4.0": 2, "0.5.0": 2, "0.6.0": 3, "0.7.0": 4}
-OPTIONAL = {"0.7.0"}
-TRACED = {"0.5.0", "0.6.0", "0.7.0"}
+SCHEMAS = {"0.3.0": 1, "0.4.0": 2, "0.5.0": 2, "0.6.0": 3, "0.7.0": 4, "0.8.0": 4}
+OPTIONAL = {"0.7.0", "0.8.0"}
+TRACED = {"0.5.0", "0.6.0", "0.7.0", "0.8.0"}
 PRICE = "src/server/Pricing.luau"
 CLIENT = "src/client/ShopClient.client.luau"
 START = b"<!-- braindead:memory -->"
@@ -31,13 +32,22 @@ FOOTER = b"\r\n## Local review checklist\r\n- Verify the source.\r\n"
 def releases():
     parser = argparse.ArgumentParser(description=__doc__)
     for version in SCHEMAS:
+        note = (
+            " (optional; requires --v07)"
+            if version == "0.8.0"
+            else " (optional)"
+            if version in OPTIONAL
+            else ""
+        )
         parser.add_argument(
             "--v" + version.replace(".", "")[:2],
             dest=version, type=Path, metavar="PATH", required=version not in OPTIONAL,
-            help=f"Braindead {version} binary or extracted directory"
-            + (" (optional)" if version in OPTIONAL else ""),
+            help=f"Braindead {version} binary or extracted directory{note}",
         )
-    paths = {v: p for v, p in vars(parser.parse_args()).items() if p is not None}
+    args = parser.parse_args()
+    paths = {v: getattr(args, v) for v in SCHEMAS if getattr(args, v) is not None}
+    if "0.8.0" in paths and "0.7.0" not in paths:
+        parser.error("--v08 requires --v07 so 0.8.0 upgrades from a real 0.7.0 game")
     for version, path in paths.items():
         if path.is_dir():
             path = path / ("braindead.exe" if os.name == "nt" else "braindead")
@@ -73,6 +83,7 @@ class Upgrade:
         self.ids = {}
         self.original = {}
         self.cache = None
+        self.cache_snapshot = None
         self.schema = None
         self.trace = None
 
@@ -93,6 +104,7 @@ class Upgrade:
         return json.loads(self.invoke("--json", *args, **kwargs))
 
     def guides(self):
+        previous = None if self.version == "0.3.0" else block(self.claude.read_bytes())
         self.cli("init", "--agents")
         fresh = self.work / f"fresh-{self.version}"
         fresh.mkdir()
@@ -110,6 +122,8 @@ class Upgrade:
         assert self.agents.read_bytes() == self.custom, "Hand-edited block changed"
         assert managed.startswith(HEADER) and managed.endswith(FOOTER)
         assert block(managed) == template, "Managed block did not upgrade"
+        if previous is not None:
+            assert block(managed) != previous, f"{self.version} did not migrate guide block"
         self.cli("init", "--agents")
         assert self.agents.read_bytes() == self.custom and self.claude.read_bytes() == managed
 
@@ -149,6 +163,7 @@ class Upgrade:
         assert stats["schema"] == SCHEMAS[self.version], stats
         assert stats["files"] == self.scripts and stats["parsed"] == parsed, stats
         assert stats["reused"] == self.scripts - parsed, stats
+        assert stats.get("removed", 0) == 0 and stats.get("skipped", 0) == 0, stats
         assert stats["cache_written"] == bool(parsed), stats
         # The 0.3 CLI has no cache-state label.
         if self.version != "0.3.0":
@@ -157,11 +172,16 @@ class Upgrade:
     def incremental_index(self):
         schema = SCHEMAS[self.version]
         changed = schema != self.schema
+        if not changed:
+            assert self.cache is not None and self.cache_snapshot is not None
         self.index(self.scripts if changed else 0, "upgraded" if changed else "loaded")
         caches = list(self.home.rglob("*.cache"))
         assert len(caches) == 1 and not list(self.game.rglob("*.cache")), caches
         self.cache = self.cache or caches[0]
         assert caches[0] == self.cache, "Unexpected cache path change"
+        if not changed:
+            after = (self.cache.read_bytes(), self.cache.stat().st_mtime_ns)
+            assert after == self.cache_snapshot, "Unchanged-schema upgrade rewrote the cache"
         with self.cache.open("rb") as stream:
             assert stream.readline().split()[:2] == [b"braindead-luau", str(schema).encode()]
         self.schema = schema
@@ -178,10 +198,12 @@ class Upgrade:
         self.index(0)
 
     def warm_start(self):
-        # A new process must reuse the upgraded cache without rewriting it.
-        before = self.cache.read_bytes()
+        # A new process must reuse the cache without rewriting it.
+        before = (self.cache.read_bytes(), self.cache.stat().st_mtime_ns)
         self.index(0)
-        assert self.cache.read_bytes() == before, "Warm start rewrote the cache"
+        after = (self.cache.read_bytes(), self.cache.stat().st_mtime_ns)
+        assert after == before, "Warm start rewrote the cache"
+        self.cache_snapshot = after
 
     def memories(self, peer):
         assert {n["id"] for n in self.cli("list")["results"]} == set(self.original)

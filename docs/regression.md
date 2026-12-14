@@ -90,6 +90,22 @@ Notes are editable, so these records are local evidence, not signed
 attestations. Votes on a linked fix stay unchanged. Reading an imported
 trace cannot establish a passing regression.
 
+### Play session failures
+
+On a nonzero exit, `regress --run` recognizes two Renium 0.6.x error messages
+and adds a reason code to the failed check.
+
+- `play_bridge_timeout` means the bridge timed out waiting for a
+  `startStopPlay` response. Check whether Studio entered or left Play.
+- `play_start_previous_in_progress` means Studio refused to start because
+  it still considers an earlier session active.
+
+Check the bridge, wait for the intended Studio session to return to edit
+mode and verify the revision and plan again before retrying. Braindead
+does not retry, store raw diagnostics or accept a baseline on failure.
+An unconfirmed test condition (`until_not_confirmed`) by itself does
+not establish why the check failed.
+
 ## Configuration and selection
 
 ### `.braindead/tests.json` (the only input format)

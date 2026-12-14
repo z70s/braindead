@@ -895,27 +895,32 @@ fn compose(
     {
         let mut candidates: Vec<_> = edges
             .iter()
-            .filter(|e| {
+            .filter_map(|e| {
                 let from = chosen.iter().any(|(_, f)| f.path == e.from);
                 let to =
                     e.to.as_deref()
                         .is_some_and(|t| chosen.iter().any(|(_, f)| f.path == t));
-                (from || to)
-                    && (q.score(&e.name) > 0
-                        || from && to
-                        || target(&e.from)
-                        || e.to.as_deref().is_some_and(target))
+                if !from && !to {
+                    return None;
+                }
+                let score = q.score(&e.name);
+                let both = from && to;
+                (score > 0 || both || target(&e.from) || e.to.as_deref().is_some_and(target))
+                    .then_some((score, both, e))
             })
             .collect();
-        candidates.sort_by_key(|e| {
+        // On ties, explain how the selected files connect. The graph then
+        // carries the import instead of repeating it in a file row.
+        candidates.sort_by_key(|&(score, both, e)| {
             (
-                std::cmp::Reverse(q.score(&e.name)),
+                std::cmp::Reverse(score),
                 confidence_rank(&e.confidence),
+                !both,
                 e.from.as_str(),
                 e.line,
             )
         });
-        for e in candidates {
+        for (_, _, e) in candidates {
             if seen.insert((&e.from, &e.to, &e.kind, &e.name)) {
                 links.push(e);
             }
@@ -1742,6 +1747,44 @@ mod tests {
             );
             check_bytes(&result, 900);
         }
+    }
+
+    #[test]
+    fn tied_edges_prefer_links_between_hits_without_hiding_other_callers() {
+        let module = |path, source| Source {
+            facts: crate::intel::luau::parse(path, source),
+            ..file(path)
+        };
+        let import = "return require(script.Parent.Ledger)";
+        let idx = Index {
+            files: vec![
+                module("src/Admin.luau", import),
+                module("src/LedgerView.luau", import),
+                module("src/Ledger.luau", "return {}"),
+            ],
+            ..empty()
+        };
+        let edges = crate::intel::graph::resolve(&idx.files);
+        let brief = |limit| {
+            let args = Args {
+                limit,
+                ..ask("ledger view")
+            };
+            compose(&idx, &edges, &args, 900, &[], |_, _, _| {
+                Ok(json!({"results":[]}))
+            })
+            .unwrap()
+        };
+        let result = brief(None);
+        assert_eq!(result["graph"][0]["from"], "src/LedgerView.luau");
+        assert_eq!(result["graph"][0]["line"], 1);
+        assert_eq!(result["files"][0]["path"], "src/LedgerView.luau");
+        assert!(result["files"][0].get("requires").is_none());
+        assert_eq!(result["partial"], true);
+        assert_eq!(result["next"], json!(["increase budget or limit"]));
+        let expanded = brief(Some(2));
+        assert_eq!(expanded["graph"][1]["from"], "src/Admin.luau");
+        assert_eq!(expanded["partial"], false);
     }
 
     #[test]
