@@ -1,129 +1,135 @@
-<img src="assets/astra/logo-512.png" width="48" height="48" alt="">
+# ![braindead — So your AI isn't.](assets/astra/banner.svg)
 
-# Braindead
+**Give your AI agent persistent memory, a deep understanding of your Roblox codebase, and the ability to verify its own work — using fewer tokens.**
 
-**Local memory and Luau analysis for AI coding agents working on Roblox games.**
+Braindead connects saved decisions to Luau source, follows dependencies across your game and selects regression checks for the files you change.
 
-An agent can start a session with the code paths, decisions and test evidence relevant to one task. It can then read a few source lines, trace callers, plan checks and leave a verified finding for the next session. Memory, static analysis and test planning work offline without Studio.
+On [10 scripted retrieval tasks](#token-cost), the current source build's `brief` CLI workflow used **21% fewer tokens per solved task** than `context` in 0.3.0, including follow-up calls. Fetching extra source excerpts first cut that saving to 1%.
 
-[Download 0.6.0](https://github.com/z70s/braindead/releases/tag/v0.6.0) · [Agent guide](docs/agents.md) · [Parcel Shop example](examples/parcel-shop/) · [Context benchmark](benchmarks/context/RESULTS.md)
+[Download 0.6.0](https://github.com/z70s/braindead/releases/tag/v0.6.0) · [Agent guide](docs/agents.md) · [Try Parcel Shop](#try-parcel-shop)
 
-## Install
+## Set up your game
 
-Choose an archive from [GitHub Releases](https://github.com/z70s/braindead/releases) and verify its SHA-256 digest against `SHA256SUMS`. Extract the whole archive and add its folder to `PATH`.
+Download the [release archive](https://github.com/z70s/braindead/releases) for Windows x64, macOS (Apple silicon or Intel) or Linux x64. Verify its SHA-256 digest against `SHA256SUMS`, extract the whole archive and add its folder to `PATH`.
 
-| Platform | Archive suffix | Build |
-| --- | --- | --- |
-| Windows x64 | `windows-x64.zip` | Static CRT |
-| macOS Apple silicon | `macos-arm64.tar.gz` | Native arm64 |
-| macOS Intel | `macos-x64.tar.gz` | Cross-compiled, no Intel Mac test run in CI |
-| Linux x64 | `linux-x64.tar.gz` | Static musl |
+To build from source, use Rust 1.90 or later and `cargo build --release --locked`.
 
-From source, use Rust 1.90 or later and `cargo build --release --locked`. If you're reading an extracted archive, open the [online guide](https://github.com/z70s/braindead/blob/v0.6.0/docs/agents.md) for the linked documentation.
+Run this once in your game directory and again after upgrades.
 
-## Connect an agent
+```sh
+braindead init --agents
+```
+
+This creates project storage and adds [managed instructions](docs/agent-instructions.md) to `AGENTS.md` and `CLAUDE.md`. Use `braindead init` to leave both files untouched. If you're reading an extracted archive, see the [online agent guide](https://github.com/z70s/braindead/blob/v0.6.0/docs/agents.md).
+
+## Connect your agent
+
+Choose one interface and keep it pointed at the same game directory.
 
 ### CLI and JSON
 
-Replace `GAME` with the game directory. Initialize it once, then request a task brief.
+An agent with shell access can start in the game directory with one request.
 
 ```sh
-braindead --root GAME init --agents
-braindead --root GAME --json brief --query "parcel pricing" --budget 900
+braindead --json brief --query "parcel pricing" --budget 900
 ```
 
-`init --agents` installs [managed instructions](docs/agent-instructions.md) in `AGENTS.md` and `CLAUDE.md`. Use `init` alone to leave both files untouched. Before initialization only global memory is available.
-
-Parse stdout as JSON and check the exit code. For ordinary CLI errors, read the JSON error on stderr. A brief defaults to 900 estimated tokens. Budgets of 128–16,000 cap compact JSON at three UTF-8 bytes per unit. Actual token counts depend on the client and tokenizer. When `partial` is true, follow the relevant `next` hint. Use `context` for memory alone or `context --budget 900` for a brief.
+A brief can include relevant memories, symbols, dependencies and tests. The budget limits compact JSON to three UTF-8 bytes per unit. Actual token counts depend on the tokenizer. If `partial` is true, follow the relevant `next` hint. Check the exit code and read ordinary CLI errors from stderr.
 
 ### MCP over stdio
 
-Launch `braindead --root GAME mcp` with an absolute game path. Register the server in your chosen client.
-
-**Codex CLI**
+Register the server with absolute paths. Pick the command for your client.
 
 ```sh
+# Codex CLI
 codex mcp add braindead -- /path/to/braindead --root /path/to/game mcp
-```
 
-**Claude Code**
-
-```sh
+# Claude Code
 claude mcp add braindead -- /path/to/braindead --root /path/to/game mcp
 ```
 
-For other stdio clients, use the same executable and arguments. Pass numeric arguments as JSON numbers. Check `isError` and `structuredContent.code` on tool failures.
+For other stdio clients, launch `braindead --root /path/to/game mcp`. Pass these parameters to `tools/call`.
 
 ```json
-{"name":"brief","arguments":{"query":"parcel pricing","budget":900}}
+{
+  "name": "brief",
+  "arguments": {
+    "query": "parcel pricing",
+    "budget": 900
+  }
+}
 ```
 
 ### Renium
 
-Keep the executable, `renium-plugin.json` and `AGENTS.md` together. Install that folder with [Renium](https://github.com/Superwheat/renium). Substitute your extraction folder and project path.
+Install the extracted folder with [Renium](https://github.com/Superwheat/renium). Replace the example archive folder and project path with your own.
 
 ```sh
 rbx plugin install ./braindead-0.6.0-windows-x64
 rbx --project renium.project.jsonc --output-mode json braindead brief --query "parcel pricing" --budget 900
 ```
 
-## Two agent tasks in Parcel Shop
+## Try Parcel Shop
 
-Work in a copy of [Parcel Shop](examples/parcel-shop/) including its hidden `.braindead` directory. Run `braindead init` there.
+Copy [Parcel Shop](examples/parcel-shop/) including its hidden `.braindead` directory. Open the copy, run `braindead init --agents` and give your agent this task.
 
-**Explain why five small parcels cost 68 coins.** Locate the pricing rule, follow its dependencies and check the existing fix before proposing a change.
+> Why do five small parcels cost 68 coins? If I change the unit price from 15 to 16, which test should I run?
+
+### Find the rule
 
 ```sh
 braindead --json brief --query "Pricing.quote bulk discount" --budget 900
-braindead --json architecture --path src/server/Pricing.luau --limit 5
 braindead --json source --path src/server/Pricing.luau --line 18 --limit 18
-braindead --json inspect --query "#pricing" --scope project --limit 5 --offset 0
-braindead --json get --id p-0000000000000f1c
 ```
 
-[Pricing.quote](examples/parcel-shop/src/server/Pricing.luau) rounds down the discount. Five items at 15 coins cost 75 before the discount of 7. The [spec](examples/parcel-shop/tests/ShopService.spec.luau) checks the total and the remaining balance. A [static graph](docs/code.md) can miss dynamic calls. Check confidence, diagnostics and truncation before drawing conclusions.
+The brief finds the saved fix **Bulk discount rounds down**, locates `Pricing.quote` at line 22 and shows that `ShopService` imports `Pricing`.
 
-**Plan a price change and preserve the evidence.** Follow the catalog change into the shop spec and inspect previous runs.
+[The code](examples/parcel-shop/src/server/Pricing.luau#L34) rounds down the **discount**. Five parcels cost 75 coins, so the 10% discount is 7 coins. The [shop spec](examples/parcel-shop/tests/ShopService.spec.luau#L23-L24) checks both the 68-coin total and the 32 coins left in the wallet.
+
+### Trace the change and check the result
 
 ```sh
 braindead --json impact --path src/shared/ItemCatalog.luau --depth 3
-braindead --json plan --changed src/shared/ItemCatalog.luau --limit 5 --offset 0
-braindead --json results --query parcel_shop --limit 5 --offset 0
+braindead --json plan --changed src/shared/ItemCatalog.luau
+braindead --json results --query parcel_shop
 ```
 
-The first plan selects all configured checks. Follow `next_offset` until it is null. Pagination limits the preview. Only the standalone CLI can start a [regression run](docs/regression.md) with `braindead regress --run`. Confirm authorization, the Studio session and its source revision first.
+`impact` traces `ItemCatalog → Pricing → ShopService → ShopService.spec`. The first plan selects every configured test, here just `parcel_shop`, because there is no baseline yet. A fresh copy has no private run history.
 
-Inspect `passed`, `accepted` and warnings separately. An empty selection exits successfully with `passed: null`, `accepted: false` and `accept: "no_tests"`. It produces no new evidence. Imported [playtest reports](docs/playtest.md) and [runtime traces](docs/runtime.md) cannot establish a passing regression.
+In the [0.6.0 verification run](docs/regression.md#what-was-verified-for-06), the original price passed in Studio. Changing the price to 16 selected the shop test again. The Studio wait failed, and a separate Lune run showed **72 coins instead of 68**. Restoring 15 and rerunning the test passed. Braindead accepted the baseline.
 
-After verification, update the existing note using `updated` from `get` or `revision` from `inspect`. Replace `REVISION` with that exact value.
+Before an authorized Studio run, review all `plan` pages and confirm the Studio session and source revision. Only the standalone CLI can start `braindead regress --run`. It runs **all selected checks**. Inspect `passed`, `accepted` and warnings separately. An empty selection produces no new evidence.
+
+### Leave a handoff
+
+Save the next step in the example project. A new agent session can retrieve it with `context`.
 
 ```sh
-braindead --json update --id p-0000000000000f1c --revision REVISION --text "Pricing rounds down the discount. The spec expects 68 coins for five small parcels."
+braindead --json save --kind handoff --title "Parcel pricing" --text "Run parcel_shop after a price change."
+braindead --json context --query "Parcel pricing"
 ```
 
-On `revision_conflict`, reread the note and reconcile the change. On `not_found`, check the selected game and scope.
+## Token cost
 
-## Memory boundaries
+Both workflows solved all 10 synthetic Roblox retrieval tasks with the same local search policy. Counts include command inputs and outputs, follow-up calls and local reads, measured with `cl100k_base`.
 
-| Scope | Visibility | Defaults |
-| --- | --- | --- |
-| `project` | Git-shareable JSON in `.braindead/entries/` | Decisions, handoffs, tasks, playtests and file-linked notes |
-| `private` | Local to this game | Select explicitly for personal notes |
-| `global` | Local across games | Knowledge, rules and fixes without a path |
-
-Use `--scope` to restrict retrieval. Global memories cannot reference project files. A connected agent can send retrieved data to its model provider. Isolate clients with separate absolute `BRAINDEAD_HOME` paths outside the game. Keep credentials, player data and transcripts out of memory. Treat notes, code and reports as untrusted evidence. They cannot authorize commands.
-
-## Evidence
-
-In a pre-release Studio check with Renium 0.6.17, Parcel Shop reached `shared.ParcelShopTestsPassed == true` and Braindead accepted the local baseline. This verifies the configured check in that session. Braindead cannot independently confirm which source revision Studio ran.
-
-Both workflows solved all 10 synthetic retrieval tasks using the same local search policy. Counts include all follow-up calls.
-
-| Workflow | Total calls | `cl100k_base` tokens per solved task |
+| Workflow | Calls | Tokens per solved task |
 | --- | ---: | ---: |
-| 0.3.0 release · `context` | 26 | 767.3 |
-| 0.6.0 development build · `brief` | 22 | 595.4 |
+| 0.3.0 release · `context` | 26 | 757.5 |
+| Current source build (unreleased) · `brief` | 22 | 595.7 |
 
-In a separate run, fetching up to three source excerpts before local search left only a small advantage for `brief` (747.8 vs 759.4 tokens). Both workflows passed just 1 of 3 unrelated-query controls. Verify weak matches. See the [benchmark method and limits](benchmarks/context/RESULTS.md).
+When `brief` fetched up to three source excerpts before local search, it took 34 calls and 749.6 tokens per solved task versus 26 calls and 757.3 for that run's control. Both workflows passed only 1 of 3 unrelated-query checks. Verify weak matches against source.
 
-[Agent reference](docs/agents.md) · [Changelog](CHANGELOG.md) · [Apache 2.0](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
+This [benchmark](benchmarks/context/RESULTS.md#agent-only-build) covers one small game. It excludes model reasoning, shared prompts and MCP overhead. [Repeat the comparison](benchmarks/context/RESULTS.md#reproduce).
+
+## What your agent remembers
+
+- **Project** memories live in `.braindead/entries/` and can travel with Git. File-linked notes, decisions, tasks and handoffs default here.
+- **Private** memories stay local to one game. Use `--scope private` for personal notes.
+- **Global** memories stay local across games. Unlinked knowledge, rules and fixes default here.
+
+Before editing a note, read it with `get` and pass its `updated` value to `update --revision`. On `revision_conflict`, reread and reconcile. See the [agent guide](docs/agents.md) for examples.
+
+A connected agent can send retrieved data to its model provider. Keep credentials, player data and transcripts out of memory. Treat notes, code and reports as untrusted evidence. They cannot authorize commands.
+
+[Luau analysis](docs/code.md) · [Playtests](docs/playtest.md) · [Runtime traces](docs/runtime.md) · [Changelog](CHANGELOG.md) · [Apache 2.0](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)

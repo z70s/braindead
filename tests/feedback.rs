@@ -94,6 +94,19 @@ fn legacy_memory_supports_feedback_without_changing_recency_or_losing_fields() {
     let disk: Value = serde_json::from_slice(&fs::read(g.entry(id)).unwrap()).unwrap();
     assert_eq!(disk, old);
     g.run(&["feedback", "--id", id, "--vote", "helpful"]);
+    let revision = g.run(&["inspect", "--scope", "project", "--id", id]);
+    let resaved = g.run(&[
+        "update",
+        "--id",
+        id,
+        "--revision",
+        revision["focus"]["revision"].as_str().unwrap(),
+        "--title",
+        "Shop",
+        "--text",
+        "Verify the receipt",
+    ]);
+    assert_eq!(resaved["helpful"], 1);
     let retagged = g.run(&[
         "update",
         "--id",

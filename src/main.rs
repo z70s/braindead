@@ -1,4 +1,3 @@
-mod dashboard;
 mod inspect;
 mod intel;
 mod mcp;
@@ -202,16 +201,6 @@ fn cli() -> Command {
                 .about("Show duplicate entries grouped automatically in search and context"),
         )
         .subcommand(
-            Command::new("dashboard")
-                .hide(true)
-                .about("Legacy local viewer retained for compatibility")
-                .arg(
-                    Arg::new("scope")
-                        .long("scope")
-                        .value_parser(["project", "private", "global"]),
-                ),
-        )
-        .subcommand(
             Command::new("trace")
                 .about("Import a JSON trace or Renium report from stdin into private storage"),
         )
@@ -372,13 +361,6 @@ fn execute(args: &clap::ArgMatches) -> Result<ExitCode> {
         } else {
             print!("{module}");
         }
-        return Ok(ExitCode::SUCCESS);
-    }
-    if name == "dashboard" {
-        dashboard::run(
-            &Store::open(&root, false)?,
-            sub.get_one::<String>("scope").map(String::as_str),
-        )?;
         return Ok(ExitCode::SUCCESS);
     }
     if name == "test" {

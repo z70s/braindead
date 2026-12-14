@@ -57,6 +57,7 @@ pub fn hints(
     store: &Store,
     snapshot: &Index,
     query: Option<&str>,
+    path: Option<&str>,
     limit: usize,
 ) -> Result<Vec<Value>> {
     if !store.ready() || limit == 0 {
@@ -67,6 +68,7 @@ pub fn hints(
         &store.root,
         || Ok(snapshot),
         query,
+        path.and_then(|p| snapshot.files.iter().find(|f| f.path == p)),
         limit,
     )
 }
@@ -678,10 +680,25 @@ fn hints_at<I: std::borrow::Borrow<Index>>(
     root: &Path,
     index: impl FnOnce() -> Result<I>,
     query: Option<&str>,
+    focus: Option<&Source>,
     limit: usize,
 ) -> Result<Vec<Value>> {
     let limit = limit.min(MAX_HINTS);
     if limit == 0 {
+        return Ok(Vec::new());
+    }
+    // A file alone identifies named remotes, but cannot attribute arbitrary
+    // markers, state changes or the latest run to that file.
+    let words = terms(query);
+    let names = focus.filter(|_| words.is_empty()).map(|file| {
+        file.facts
+            .remotes
+            .iter()
+            .filter(|r| !r.dynamic)
+            .map(|r| normalize(&r.name))
+            .collect::<BTreeSet<_>>()
+    });
+    if names.as_ref().is_some_and(BTreeSet::is_empty) {
         return Ok(Vec::new());
     }
     let unreadable = |err: anyhow::Error| {
@@ -711,6 +728,11 @@ fn hints_at<I: std::borrow::Borrow<Index>>(
         else {
             continue;
         };
+        if let Some(names) = &names
+            && (kind != "remote" || !names.contains(name))
+        {
+            continue;
+        }
         let g = groups.entry((kind, name)).or_insert_with(|| Group {
             kind,
             name,
@@ -736,7 +758,6 @@ fn hints_at<I: std::borrow::Borrow<Index>>(
             g.probes.entry(key).or_insert(e);
         }
     }
-    let words = terms(query);
     let mut chosen: Vec<Group> = groups
         .into_values()
         .map(|mut g| {
@@ -817,7 +838,9 @@ fn hints_at<I: std::borrow::Borrow<Index>>(
     let mut out = Vec::new();
     if words.is_empty() {
         // Newest run first, then the observations whose static comparison needs attention.
-        if let Some(run) = runs.last() {
+        if names.is_none()
+            && let Some(run) = runs.last()
+        {
             out.push(run_hint(run, window));
         }
         out.extend(
@@ -941,6 +964,7 @@ Remotes.Grant.OnServerEvent:Connect(function(player) end)
                 self.project.path(),
                 || self.index(),
                 query,
+                None,
                 limit,
             )
             .unwrap()
@@ -1071,7 +1095,7 @@ Remotes.Grant.OnServerEvent:Connect(function(player) end)
         assert_eq!(empty["warnings"], json!([]));
         assert!(!f.dir().exists(), "timeline must not create storage");
         assert!(
-            hints_at(&f.dir(), f.project.path(), failing, Some("Round"), 4)
+            hints_at(&f.dir(), f.project.path(), failing, Some("Round"), None, 4)
                 .unwrap()
                 .is_empty()
         );
@@ -1087,7 +1111,7 @@ Remotes.Grant.OnServerEvent:Connect(function(player) end)
         assert_eq!(view["counts"]["graph"]["runtime_only"], 2);
         assert_eq!(view["warnings"], json!([]));
         assert_eq!(view["index"]["used"], false);
-        let hints = hints_at(&f.dir(), f.project.path(), failing, None, 4).unwrap();
+        let hints = hints_at(&f.dir(), f.project.path(), failing, None, None, 4).unwrap();
         assert_eq!(hints[0]["reference"], "runtime:run-1");
         assert_eq!(hints[1]["status"], "observed");
         assert_eq!(calls.get(), 0);
@@ -1116,6 +1140,7 @@ Remotes.Grant.OnServerEvent:Connect(function(player) end)
             f.project.path(),
             || -> Result<Index> { anyhow::bail!("broken cache") },
             Some("BuyItem"),
+            None,
             3,
         )
         .unwrap();
@@ -1165,6 +1190,31 @@ Remotes.Grant.OnServerEvent:Connect(function(player) end)
                 .contains("server receive×40")
         );
         assert!(f.hints(Some("nothing-here"), 5).is_empty());
+    }
+
+    #[test]
+    fn path_only_hints_require_a_named_remote_in_the_file() {
+        let f = shop();
+        fs::write(f.project.path().join("Unrelated.luau"), "return 1").unwrap();
+        let idx = f.index().unwrap();
+        let hints = |path: &str, query: Option<&str>| {
+            let file = idx.files.iter().find(|f| f.path == path).unwrap();
+            hints_at(
+                &f.dir(),
+                f.project.path(),
+                || Ok(&idx),
+                query,
+                Some(file),
+                3,
+            )
+            .unwrap()
+        };
+        assert!(hints("Unrelated.luau", None).is_empty());
+        let grant = hints("src/server/Grants.server.luau", None);
+        assert_eq!(grant.len(), 1);
+        assert_eq!(grant[0]["reference"], "runtime:run-1:Grant");
+        let queried = hints("Unrelated.luau", Some("BuyItem"));
+        assert_eq!(queried[0]["reference"], "runtime:run-1:BuyItem");
     }
 
     #[test]

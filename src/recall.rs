@@ -505,6 +505,18 @@ fn score<'q>(entry: &Entry, query: &'q Query, related: &[String]) -> Match<'q> {
 }
 
 pub fn recall(store: &Store, command: &str, args: &Args) -> Result<Value> {
+    recall_with_focus(store, command, args, None)
+}
+
+/// A brief's indexed path is an independent match, even if its query never
+/// mentions the file. Keep direct notes ahead of the candidate cutoff.
+pub(crate) fn recall_with_focus(
+    store: &Store,
+    command: &str,
+    args: &Args,
+    focus: Option<&str>,
+) -> Result<Value> {
+    let direct = |e: &Entry| focus.is_some() && e.path.as_deref() == focus;
     let context = command == "context";
     let limit = args.limit.unwrap_or(if context { 8 } else { 15 });
     ensure!((1..=50).contains(&limit), "Use a limit between 1 and 50");
@@ -550,7 +562,7 @@ pub fn recall(store: &Store, command: &str, args: &Args) -> Result<Value> {
                 .iter()
                 .map(|&(s, v)| freq.weight(s, v))
                 .sum::<i32>();
-        if command == "search" && relevance == 0 {
+        if command == "search" && relevance == 0 && !direct(e) {
             continue;
         }
         let mut priority = 0;
@@ -560,7 +572,7 @@ pub fn recall(store: &Store, command: &str, args: &Args) -> Result<Value> {
                 ("handoff", true) if e.scope != "global" => 12,
                 ("task", true) => 10,
                 ("rule", true) => 8,
-                ("handoff", false) if relevance == 0 => continue,
+                ("handoff", false) if relevance == 0 && !direct(e) => continue,
                 (_, true) => 1,
                 _ => 0,
             };
@@ -599,6 +611,9 @@ pub fn recall(store: &Store, command: &str, args: &Args) -> Result<Value> {
         {
             reasons.push(format!("linked from {}", best.id));
         }
+    }
+    if focus.is_some() {
+        ranked.sort_by_key(|(_, e, _)| !direct(e));
     }
     let results: Vec<_> = ranked
         .iter()

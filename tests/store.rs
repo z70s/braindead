@@ -268,6 +268,33 @@ fn overlapping_saves_converge_on_one_normalized_entry() {
 }
 
 #[test]
+fn mixed_timestamp_formats_sort_by_instant_and_keep_the_original_revision() {
+    let tmp = tempfile::tempdir().unwrap();
+    let game = Game::new(tmp.path(), "Game");
+    let dates = [
+        "2026-01-01T00:00:00Z",
+        "2026-01-01T00:00:00.900000Z",
+        "2026-01-01T01:00:00.500+01:00",
+    ];
+    for (i, date) in dates.iter().enumerate() {
+        let id = format!("p-{i:016x}");
+        let note = json!({
+            "schema":1,"id":id,"scope":"project","kind":"decision","title":id,
+            "text":"Imported decision","tags":[],"created":dates[0],"updated":date
+        });
+        fs::write(
+            game.root.join(format!(".braindead/entries/{id}.json")),
+            note.to_string(),
+        )
+        .unwrap();
+    }
+    let page = game.run(&["inspect", "--scope", "project"]);
+    assert_eq!(page["entries"][0]["revision"], dates[1]);
+    assert_eq!(page["entries"][1]["revision"], dates[2]);
+    assert_eq!(page["entries"][2]["revision"], dates[0]);
+}
+
+#[test]
 fn broken_git_entries_report_warnings_and_do_not_shadow_good_entries() {
     let tmp = tempfile::tempdir().unwrap();
     let game = Game::new(tmp.path(), "Game");

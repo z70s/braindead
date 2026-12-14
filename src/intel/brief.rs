@@ -472,7 +472,7 @@ pub(super) fn with_observations(
     observations: &[Observation<'_>],
 ) -> Result<Value> {
     compose(idx, edges, args, budget, observations, |command, query| {
-        recall::recall(store, command, query)
+        recall::recall_with_focus(store, command, query, query.path.as_deref())
     })
 }
 
@@ -514,6 +514,7 @@ fn compose(
     let focused = q.terms.iter().any(|t| !t.starts_with('@'));
     let recall_args = Args {
         query: Some(seed.to_owned()),
+        path: path.map(str::to_owned),
         scope: args.scope.clone(),
         kind: args.kind.clone(),
         limit: Some(if focused { 16 } else { 8 }),
@@ -649,12 +650,17 @@ fn compose(
             "failed" | "fail" | "error" | "errored" | "crashed" | "timeout"
         )
     });
-    partial |= runs.len() > caps.tests;
+    partial |= runs.len() + playtests.len() > caps.tests;
 
     // Build rows, then fill in two rounds so a tight budget still sees the
     // best item of every section before the second-best of any.
     let cap = (budget / 250).clamp(2, 6);
     let mut hints = Vec::new();
+    if let Some(note) = playtests.get(caps.tests.saturating_sub(runs.len()))
+        && let Some(id) = note["id"].as_str()
+    {
+        hints.push(format!("get --id {id}"));
+    }
     type Rows<'a> = Vec<(&'a str, Vec<(Value, Option<Value>)>)>;
     let mut rows: Rows<'_> = Vec::new();
     rows.push((
@@ -966,6 +972,24 @@ mod tests {
     }
 
     #[test]
+    fn observations_displacing_a_playtest_point_to_the_omitted_note() {
+        let observations = ["run-1", "run-2"].map(|reference| Observation {
+            reference,
+            status: "failed",
+            summary: "Checkout timed out",
+        });
+        let result = compose(&empty(), &[], &ask("checkout"), 900, &observations, |_, _| {
+            Ok(json!({"results":[
+                {"id":"p-test","kind":"playtest","scope":"project","score":300,"text":"Checkout passed"}
+            ]}))
+        }).unwrap();
+        assert_eq!(result["tests"].as_array().unwrap().len(), 2);
+        assert_eq!(result["partial"], true);
+        assert_eq!(result["next"], json!(["get --id p-test"]));
+        check_bytes(&result, 900);
+    }
+
+    #[test]
     fn private_observations_obey_scope_kind_and_budget() {
         let observations = [Observation {
             reference: "runtime:run-1",
@@ -1090,6 +1114,57 @@ mod tests {
         // The require edge does not match the task and is not shown.
         assert_eq!(result["graph"], json!([]));
         assert!(!result.to_string().contains("helper"));
+    }
+
+    #[test]
+    fn path_notes_survive_the_query_cutoff_without_bypassing_filters() {
+        let game = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(game.path().join("default.project.json"), "{}").unwrap();
+        let store = Store::open_in(game.path(), true, Some(home.path().into())).unwrap();
+        let mut idx = empty();
+        let mut save = |i: usize, scope: &str, kind: &str, text: &str| {
+            let path = format!("module{i}/init.luau");
+            let source = game.path().join(&path);
+            if !source.exists() {
+                std::fs::create_dir(source.parent().unwrap()).unwrap();
+                std::fs::write(source, "return {}").unwrap();
+                idx.files.push(file(&path));
+            }
+            let args = Args {
+                scope: Some(scope.into()),
+                kind: Some(kind.into()),
+                title: Some(format!("Module {i}")),
+                text: Some(text.into()),
+                path: Some(path),
+                ..Default::default()
+            };
+            store.write(&args, false).unwrap()["id"].clone()
+        };
+        let target = save(0, "project", "fix", "Round totals down");
+        save(0, "private", "fix", "Checkout private");
+        save(0, "project", "rule", "Checkout rule");
+        for i in 1..18 {
+            save(i, "project", "fix", "Checkout validation");
+        }
+        for query in ["Checkout", "init"] {
+            let args = Args {
+                path: Some("module0\\init.luau".into()),
+                scope: Some("project".into()),
+                kind: Some("fix".into()),
+                ..ask(query)
+            };
+            let result = run(&store, &idx, &[], &args, 900).unwrap();
+            let notes = result["memories"].as_array().unwrap();
+            assert_eq!(notes[0]["id"], target);
+            assert_eq!(notes.iter().filter(|n| n["id"] == target).count(), 1);
+            assert!(
+                notes
+                    .iter()
+                    .all(|n| n["scope"] == "project" && n["kind"] == "fix")
+            );
+            check_bytes(&result, 900);
+        }
     }
 
     #[test]

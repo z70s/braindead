@@ -1,5 +1,32 @@
 # Task-level context cost
 
+## Agent-only build
+
+The unreleased Windows x64 debug build solved all ten scripted retrieval
+tasks. With local lookup, `brief` used 21.4% fewer tokens per solved task
+than the 0.3.0 release's text `context` workflow. Asking for up to three
+`source` excerpts before local lookup added 12 calls and reduced the saving
+to 1.0%. Nine tasks still needed local lookups in each run.
+
+| Policy | Workflow | Solved | Calls | Total tokens | Tokens per solved task |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Local lookup | 0.3.0 `context` | 10/10 | 26 | 7,575 | 757.5 |
+| Local lookup | Source build `brief` | 10/10 | 22 | 5,957 | 595.7 |
+| Excerpts first | 0.3.0 `context` control | 10/10 | 26 | 7,573 | 757.3 |
+| Excerpts first | Source build `brief` | 10/10 | 34 | 7,496 | 749.6 |
+
+The [per-call measurements](results-agent-only.json) include inputs and
+outputs for every initial request, follow-up, grep and file read. We used
+`tiktoken` with `cl100k_base`, a 900-unit brief budget and one run per
+policy on fixture `context-1`. Each policy has a fresh control because
+generated memory IDs vary in token length. The source build still reports
+version 0.6.0. Its executable digest distinguishes it from the release.
+
+Both workflows found all 32 required facts but passed only one of three
+unrelated-query controls. The counts exclude shared prompts, reasoning,
+MCP schemas and transport. They measure retrieval on one synthetic game.
+See the [scoring rules](README.md) and [reproduction commands](#reproduce).
+
 ## 0.6.0 development build
 
 On ten synthetic Roblox tasks, the 0.6.0 development build retrieved all
@@ -86,7 +113,7 @@ brief showed four memories on the controls and the baseline showed 19.
 ## Reproduce
 
 Set `OLD` to the 0.3.0 executable and `NEW` to the development build under
-test. The first two commands reproduce the 0.6.0 policies. The third is the
+test. The first two commands reproduce the agent-only and 0.6.0 policies. The third is the
 earlier 600-unit experiment. The optional tokenizer needs `tiktoken` and
 may download its encoding on first use.
 

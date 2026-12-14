@@ -276,6 +276,39 @@ fn example_is_a_complete_rojo_project() {
 }
 
 #[test]
+fn parcel_shop_brief_leads_to_the_same_fix_in_architecture_and_the_test_plan() {
+    let m = Machine::new();
+    let g = m.bare("shop");
+    copy_tree(&example().join(".braindead"), &g.root.join(".braindead"));
+    g.run(&["init"]);
+
+    let brief = g.run(&[
+        "brief",
+        "--query",
+        "Pricing.quote bulk discount",
+        "--budget",
+        "900",
+    ]);
+    let fix = &brief["memories"][0];
+    assert_eq!(fix["title"], "Bulk discount rounds down");
+    assert_eq!(fix["path"], PRICING);
+    assert!(has(&brief["graph"], json!({"from":SHOP, "to":PRICING})));
+
+    let view = g.run(&["architecture", "--path", PRICING]);
+    assert_eq!(
+        view["nodes"][0]["memories"],
+        json!([{"id":fix["id"], "title":fix["title"]}])
+    );
+    let id = fix["id"].as_str().unwrap();
+    let detail = g.run(&["inspect", "--scope", "project", "--id", id]);
+    assert_eq!(detail["focus"]["source_status"], "unchanged");
+    let plan = g.run(&["plan", "--changed", CATALOG]);
+    assert_eq!(plan["selected"][0]["id"], "parcel_shop");
+    assert_eq!(plan["selected"][0]["memories"], json!([id]));
+    assert_eq!(g.run(&["results"])["total"], 0);
+}
+
+#[test]
 fn index_requires_init_and_stays_outside_the_game() {
     let m = Machine::new();
     let g = m.bare("game");

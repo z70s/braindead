@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking change.** Removed the browser dashboard and its loopback HTTP
+  server. Scripts invoking `braindead dashboard` now exit with code 2.
+  Memory files, indexes, traces and test evidence need no conversion.
+  [Migrate to CLI/JSON, MCP or Renium](docs/agents.md#migrating-from-the-dashboard).
+- The Renium plugin rejects arguments outside each command's manifest
+  instead of silently ignoring filters such as `scope` on `timeline`.
+  Scoped `inspect` requests reject a mismatched ID before reading the note.
+- Path-focused briefs prioritize notes attached to the requested file.
+  Without a query, runtime hints are limited to named remotes in that file.
+  Briefs flag omitted playtest notes when runtime observations fill the budget.
+- Order memories by time even when imported revisions use different UTC
+  offsets or fractional seconds. Original revision strings are preserved.
+
 ## 0.6.0
 
 - Agents can inspect memory metadata, filter exact tags, follow incoming

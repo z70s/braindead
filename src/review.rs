@@ -431,7 +431,7 @@ fn keeper<'a>(members: &[&'a Entry]) -> &'a Entry {
             score(a)
                 .cmp(&score(b))
                 .then(a.links.len().cmp(&b.links.len()))
-                .then(a.updated.cmp(&b.updated))
+                .then_with(|| a.updated_at().cmp(&b.updated_at()))
                 .then(b.id.cmp(&a.id))
         })
         .unwrap()
@@ -462,7 +462,7 @@ fn cluster_view(members: &[&Entry], exact: bool) -> Value {
 }
 
 fn age_days(e: &Entry) -> Option<i64> {
-    let updated = chrono::DateTime::parse_from_rfc3339(&e.updated).ok()?;
+    let updated = e.updated_at()?;
     Some((chrono::Utc::now() - updated.with_timezone(&chrono::Utc)).num_days())
 }
 

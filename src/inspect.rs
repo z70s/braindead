@@ -1,5 +1,5 @@
-//! Machine-readable memory inspection: the dashboard's filters and link
-//! neighbourhood without the browser. Output carries compact metadata only;
+//! Machine-readable memory inspection: filters and link neighbourhoods for
+//! agents. Output carries compact metadata only;
 //! memory bodies stay behind `get`.
 
 use crate::{
@@ -44,8 +44,8 @@ fn choice<'a>(value: Option<&'a str>, allowed: &[&str], name: &str) -> Result<Op
 }
 
 /// Lowercased search tokens. `#tag` matches a tag exactly, every other token
-/// is a substring of title, body, id, kind, scope, path or tags (as in the
-/// dashboard). All tokens must match.
+/// is a substring of title, body, id, kind, scope, path or tags. All tokens
+/// must match.
 fn tokens(query: Option<&str>) -> Result<Vec<String>> {
     let Some(q) = query else { return Ok(vec![]) };
     ensure!(
@@ -159,14 +159,14 @@ pub fn inspect(store: &Store, args: &Args) -> Result<Value> {
 }
 
 fn neighbourhood(store: &Store, id: &str, args: &Args) -> Result<Value> {
-    // Reading validates the id and refuses project or private memories in an
-    // uninitialized folder before any scan happens.
+    // Reject out-of-scope IDs before probing whether the note exists.
+    if let Some(scope) = &args.scope {
+        ensure!(
+            crate::store::scope_of(id)? == scope,
+            "Memory {id} is not in scope {scope}"
+        );
+    }
     let focus = store.read(id)?;
-    ensure!(
-        args.scope.as_deref().is_none_or(|s| s == focus.scope),
-        "Memory {id} is not in scope {}",
-        args.scope.as_deref().unwrap_or_default()
-    );
     let limit = limit(args, DEFAULT_EDGES)?;
     let offset = args.offset.unwrap_or_default();
     // Links never cross scopes, so the focus scope holds every neighbour.

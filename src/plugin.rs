@@ -46,12 +46,24 @@ fn receive(reader: impl BufRead) -> Result<Invocation> {
         "Unsupported Renium protocol {}",
         request.protocol
     );
-    let manifest: Value = serde_json::from_str(MANIFEST)?;
-    ensure!(
-        manifest["commands"].get(&request.command).is_some(),
-        "Unknown Braindead plugin command"
-    );
-    ensure!(request.arguments.is_object(), "Expected an argument object");
+    let manifest: crate::Manifest<'_> = serde_json::from_str(MANIFEST)?;
+    let command = manifest
+        .commands
+        .get(request.command.as_str())
+        .context("Unknown Braindead plugin command")?;
+    let arguments = request
+        .arguments
+        .as_object()
+        .context("Expected an argument object")?;
+    // Dispatch uses a shared argument type. Never silently drop a filter
+    // such as scope on a command that does not support it.
+    for key in arguments.keys() {
+        ensure!(
+            command.arguments.iter().any(|arg| arg.name == key),
+            "Unsupported argument for {}: {key}",
+            request.command
+        );
+    }
     Ok(request)
 }
 

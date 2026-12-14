@@ -63,7 +63,8 @@ braindead audit --limit 5
 The first impact request shows direct dependents. The second follows the
 chain, recording the shortest distance and the weakest confidence on its
 route. Remote operations count in both directions. Unresolved edges have
-no definite destination. Open the dashboard to explore adjacent files.
+no definite destination. Use `architecture --path FILE` to explore adjacent
+files.
 Review [audit evidence](audit.md) before treating a system as unused.
 
 Use `brief` for one focused question. Add `--path` for a known file or

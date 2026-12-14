@@ -145,7 +145,7 @@ fn list_filters_page_and_hide_bodies() {
     }
     assert!(first.get("text").is_none());
 
-    // Tags are lowercased, prefixed and searchable like in the dashboard.
+    // Tags are lowercased, prefixed and searchable.
     let tagged = game.inspect(&["--query", "#receipts"]);
     assert_eq!(ids(&tagged, "entries"), std::slice::from_ref(&fix));
     assert_eq!(

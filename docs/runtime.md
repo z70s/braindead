@@ -9,15 +9,13 @@ braindead trace < parcel-trace.json
 braindead timeline --query "name:PurchaseParcel" --limit 4
 braindead timeline --query "side:server kind:remote" --limit 4
 braindead brief --query PurchaseParcel
-braindead dashboard
 ```
 
 PowerShell users can pipe `Get-Content -Raw parcel-trace.json` into
 `braindead trace`. The MCP tool `trace` takes the parsed object in `report`.
 The CLI, MCP and Renium plugin expose `timeline`. Use `--offset` to continue.
 An import never executes the report or votes on memories. Only the current
-game's local store receives trace metadata. The dashboard hides the timeline
-in project-only and global-only views. A brief includes runtime observations
+game's local store receives trace metadata. A brief includes runtime observations
 in the default view and the private scope.
 
 Each event has a relative time, direction where applicable and a `graph`

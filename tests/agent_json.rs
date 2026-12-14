@@ -175,6 +175,23 @@ fn rejected_cross_scope_access_does_not_expose_notes_or_add_links() {
         ids.push(note["id"].as_str().unwrap().to_owned());
     }
     let project = &ids[0];
+    game.error(
+        &[
+            "inspect",
+            "--scope",
+            "project",
+            "--id",
+            "l-0000000000000000",
+        ],
+        "request_failed",
+    );
+    game.plugin_error(
+        "get",
+        json!({"id":ids[1],"scope":"project"}),
+        "request_failed",
+    );
+    game.plugin_error("timeline", json!({"scope":"project"}), "request_failed");
+    game.plugin_error("architecture", json!({"scope":"private"}), "request_failed");
     for other in &ids[1..] {
         game.error(
             &["link", "--id", project, "--other", other],
@@ -260,4 +277,11 @@ fn plugin_and_cli_agree_on_scoped_filters_and_budgeted_context() {
         query["budget"] = json!(400);
         assert_eq!(game.plugin(name, query), brief);
     }
+}
+
+#[test]
+fn removed_dashboard_command_is_a_json_usage_error() {
+    let game = Game::new();
+    // --help also keeps a reintroduced command from starting a server in CI.
+    game.error(&["dashboard", "--help"], "invalid_arguments");
 }

@@ -12,7 +12,7 @@ GitHub Actions packages one Braindead executable per target and creates a
 | `braindead-X.Y.Z-macos-x64.tar.gz`       | `x86_64-apple-darwin`       | `macos-latest` (cross-compiled, not tested on CI) |
 | `braindead-X.Y.Z-linux-x64.tar.gz`       | `x86_64-unknown-linux-musl` | `ubuntu-latest` (static binary) |
 
-Each archive contains six files at its root.
+Each archive contains six files at its root and the banner referenced by the README.
 
 ```
 braindead            (braindead.exe on Windows)
@@ -21,6 +21,7 @@ AGENTS.md
 README.md
 LICENSE
 THIRD_PARTY_NOTICES.txt
+assets/astra/banner.svg
 ```
 
 The packager includes the Apache License 2.0 and third-party notices from
@@ -54,7 +55,7 @@ manual dispatches. It checks the following items.
 - `cargo check --locked` on the `rust-version` toolchain (1.90)
 - `python scripts/notices.py --check` before the Linux package build
 - A Linux package smoke test checks the archive layout, the exact contents
-  of both license files and the checksum.
+  of both license files and the README banner, and the archive checksum.
 
 ## Check an in-place upgrade
 

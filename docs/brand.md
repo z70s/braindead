@@ -1,6 +1,6 @@
 # Braindead visual identity
 
-![Braindead. Offline CLI for Roblox code intelligence and memory.](../assets/astra/banner.svg)
+![braindead — So your AI isn't.](../assets/astra/banner.svg)
 
 The mark folds a single path into a **B**. The round node and the opening at the base keep the two folds distinct at small sizes.
 
@@ -8,10 +8,10 @@ The mark folds a single path into a **B**. The round node and the opening at the
 
 | Asset | Use |
 | --- | --- |
-| [Logo SVG](../assets/astra/logo.svg) | Inline dashboard mark. Square, transparent, one path, 128-unit viewBox. |
+| [Logo SVG](../assets/astra/logo.svg) | Square, transparent mark with one path in a 128-unit viewBox. |
 | [512 px PNG](../assets/astra/logo-512.png) | Avatars and launchers that need a transparent raster image. |
 | [32 px PNG](../assets/astra/icon-32.png) and [64 px PNG](../assets/astra/icon-64.png) | Browser tabs and small icons at 1× and 2×. |
-| [Banner SVG](../assets/astra/banner.svg) and [banner PNG](../assets/astra/banner.png) | GitHub README and release pages. Both are 1600 × 440. |
+| [Banner SVG](../assets/astra/banner.svg) and [banner PNG](../assets/astra/banner.png) | README and release artwork. Both are 1600 × 500. |
 | [Parcel Shop SVG](../assets/astra/parcel-impact.svg) and [2× PNG](../assets/astra/parcel-impact.png) | 840 × 348 diagram of the [example game](../examples/parcel-shop/). |
 | [Agent workflow SVG](../assets/astra/agent-flow.svg) and [2× PNG](../assets/astra/agent-flow.png) | 840 × 354 diagram of local analysis, memory and optional test evidence. |
 
@@ -32,6 +32,6 @@ For dark surfaces, set the inline logo path’s `fill` to acid lime or warm off-
 
 ## Lettering
 
-The banner uses Manrope ExtraBold with custom spacing and a round dot over the *i*. The supporting line uses Manrope SemiBold. Diagram labels use weights 600–800. No asset loads a font, stylesheet or script.
+The lowercase wordmark uses Manrope ExtraBold with custom spacing and a round lime dot over the *i*. The supporting line uses Manrope SemiBold. Both lines are outlined. Use `braindead — So your AI isn't.` as the banner's alt text. Diagram labels use weights 600–800. No asset loads a font, stylesheet or script.
 
 [Manrope](https://fonts.google.com/specimen/Manrope) is copyright 2019 The Manrope Project Authors and is released under the [SIL Open Font License 1.1](https://github.com/google/fonts/blob/main/ofl/manrope/OFL.txt). The artwork contains no font files.

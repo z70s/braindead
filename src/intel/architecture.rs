@@ -1,7 +1,7 @@
-//! Shared project-only graph projection for agent queries and the dashboard.
+//! Project-only graph projection for agent architecture queries.
 use super::{graph, index::Source, mapping, node, rank, scan};
 use crate::store::Store;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -20,64 +20,6 @@ fn validate_path(value: &str) -> Result<()> {
         "Expected a project-relative source path"
     );
     Ok(())
-}
-
-pub(crate) fn decode(encoded: &str) -> Result<String> {
-    let mut bytes = encoded.bytes();
-    let mut out = Vec::with_capacity(encoded.len());
-    while let Some(c) = bytes.next() {
-        out.push(match c {
-            b'+' => b' ',
-            b'%' => {
-                let mut digit = || {
-                    bytes
-                        .next()
-                        .and_then(|b| (b as char).to_digit(16))
-                        .context("Invalid percent escape")
-                };
-                (digit()? * 16 + digit()?) as u8
-            }
-            _ => c,
-        });
-    }
-    let text = String::from_utf8(out).context("Expected UTF-8")?;
-    ensure!(
-        !text.chars().any(char::is_control),
-        "Invalid control character"
-    );
-    Ok(text)
-}
-
-fn parse(params: &str) -> Result<Params> {
-    ensure!(params.len() <= 16_384, "Request too long");
-    let (mut query, mut path, mut limit) = (None, None, None);
-    for pair in params.split('&').filter(|s| !s.is_empty()) {
-        let (key, value) = pair.split_once('=').context("Expected key=value")?;
-        let value = decode(value)?;
-        match decode(key)?.as_str() {
-            "query" if query.is_none() => {
-                ensure!(value.len() <= 1024, "Query too long");
-                query = Some(value);
-            }
-            "path" if path.is_none() => {
-                validate_path(&value)?;
-                path = Some(value);
-            }
-            "limit" if limit.is_none() => {
-                limit = value
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|n| (1..=100).contains(n));
-                ensure!(limit.is_some(), "Use limit 1..100");
-            }
-            _ => bail!("Unknown or duplicate architecture parameter"),
-        }
-    }
-    Ok(Params {
-        query: query.unwrap_or_default(),
-        path,
-        limit: limit.unwrap_or(80),
-    })
 }
 
 // Focus, both directions of its immediate neighbourhood, then dependants in
@@ -169,14 +111,6 @@ fn visible_edges<'a>(
     result
 }
 
-pub fn view(store: &Store, scope: Option<&str>, params: &str) -> Result<Value> {
-    ensure!(
-        matches!(scope, None | Some("project")),
-        "Architecture requires project scope"
-    );
-    project_view(store, parse(params)?, false)
-}
-
 /// All totals except `total` describe the selected neighbourhood before caps.
 /// The scope is fixed even when invoked by an agent with personal memory access.
 pub fn agent_view(
@@ -203,7 +137,6 @@ pub fn agent_view(
             path,
             limit,
         },
-        true,
     )
 }
 
@@ -236,7 +169,7 @@ fn edge_counts(edges: &[graph::Edge], candidates: &[&Source]) -> (usize, usize) 
     (total, uncertain)
 }
 
-fn project_view(store: &Store, params: Params, agent: bool) -> Result<Value> {
+fn project_view(store: &Store, params: Params) -> Result<Value> {
     let idx = scan(store, false)?;
     let files = &idx.files;
     let focus = params.path.as_deref();
@@ -252,7 +185,7 @@ fn project_view(store: &Store, params: Params, agent: bool) -> Result<Value> {
         .unwrap_or_default();
     let mut selected = select(files, &edges, &impact, &params);
     let matched = selected.len();
-    let counts = agent.then(|| edge_counts(&edges, &selected));
+    let (edge_total, uncertain) = edge_counts(&edges, &selected);
     let mut warnings = Vec::new();
     selected.truncate(params.limit);
     let (memories, memory_warnings) = store.all(Some("project"))?;
@@ -260,13 +193,8 @@ fn project_view(store: &Store, params: Params, agent: bool) -> Result<Value> {
     let mut shortened = false;
     let mut node_bytes = 12 * 1024;
     for f in &selected {
-        let cap = match (agent, focus == Some(&f.path)) {
-            (true, true) => 8,
-            (true, false) => 3,
-            (false, true) => 64,
-            (false, false) => 12,
-        };
-        // Both views need only project IDs and titles. Skip status hashing
+        let cap = if focus == Some(&f.path) { 8 } else { 3 };
+        // The view needs only project IDs and titles. Skip status hashing
         // for every attached memory and omit the duplicated require expressions.
         let mut item = node(store, f, &[], &params.query, cap);
         let obj = item.as_object_mut().context("Expected source object")?;
@@ -285,22 +213,20 @@ fn project_view(store: &Store, params: Params, agent: bool) -> Result<Value> {
             cut |= diagnostics.len() > cap;
             diagnostics.truncate(cap);
         }
-        if agent && cut {
+        if cut {
             obj.insert("truncated".into(), Value::Bool(true));
         }
-        if agent {
-            let mut size = serde_json::to_vec(&item)?.len() + 1;
-            if size > node_bytes && nodes.is_empty() {
-                // Even a single oversized symbol must not push the focus file out.
-                item = json!({"path":f.path,"side":f.side,"truncated":true});
-                size = serde_json::to_vec(&item)?.len() + 1;
-                cut = true;
-            }
-            if size > node_bytes {
-                break;
-            }
-            node_bytes -= size;
+        let mut size = serde_json::to_vec(&item)?.len() + 1;
+        if size > node_bytes && nodes.is_empty() {
+            // Even a single oversized symbol must not push the focus file out.
+            item = json!({"path":f.path,"side":f.side,"truncated":true});
+            size = serde_json::to_vec(&item)?.len() + 1;
+            cut = true;
         }
+        if size > node_bytes {
+            break;
+        }
+        node_bytes -= size;
         shortened |= cut;
         nodes.push(item);
     }
@@ -314,9 +240,7 @@ fn project_view(store: &Store, params: Params, agent: bool) -> Result<Value> {
     let visible: HashSet<_> = selected.iter().map(|f| f.path.as_str()).collect();
     let affected = impact.len();
     impact.retain(|i| visible.contains(i.path.as_str()));
-    if agent {
-        bound_rows(&mut impact, 6 * 1024)?;
-    }
+    bound_rows(&mut impact, 6 * 1024)?;
     if affected > impact.len() {
         warnings.push(format!(
             "Showing {} of {} affected files in the current view.",
@@ -325,51 +249,39 @@ fn project_view(store: &Store, params: Params, agent: bool) -> Result<Value> {
         ));
     }
     let mut links = visible_edges(&edges, &visible, &params, &mut warnings);
-    if agent {
-        let before = links.len();
-        bound_rows(&mut links, 8 * 1024)?;
-        if before > links.len() {
-            warnings.push(
-                "Link details reached the response size limit. Use graph --path to inspect more."
-                    .into(),
-            );
-        }
+    let before = links.len();
+    bound_rows(&mut links, 8 * 1024)?;
+    if before > links.len() {
+        warnings.push(
+            "Link details reached the response size limit. Use graph --path to inspect more."
+                .into(),
+        );
     }
     if shortened {
         warnings.push("Some file details were shortened. Use code --path for more.".into());
     }
     warnings.extend(idx.warnings);
     warnings.extend(memory_warnings);
-    if let Some((edge_total, uncertain)) = counts {
-        if uncertain > 0 {
-            warnings.insert(
-                0,
-                "Some links are uncertain. Check edge confidence before relying on them.".into(),
-            );
-        }
-        let warning_count = warnings.len();
-        warnings.truncate(8);
-        bound_rows(&mut warnings, 2048)?;
-        let truncated = shortened
-            || nodes.len() < matched
-            || impact.len() < affected
-            || links.len() < edge_total
-            || warnings.len() < warning_count;
-        return Ok(json!({
-            "scope":"project", "path":focus, "total":files.len(), "matched_total":matched,
-            "edge_total":edge_total, "uncertain_edges":uncertain, "impact_total":affected,
-            "nodes":nodes, "edges":links, "impact":impact, "truncated":truncated,
-            "warnings":warnings, "warning_count":warning_count
-        }));
+    if uncertain > 0 {
+        warnings.insert(
+            0,
+            "Some links are uncertain. Check edge confidence before relying on them.".into(),
+        );
     }
-    if warnings.len() > 12 {
-        let count = warnings.len() - 11;
-        warnings.truncate(11);
-        warnings.push(format!("{count} more warnings omitted."));
-    }
-    Ok(
-        json!({"nodes":nodes, "edges":links, "impact":impact, "warnings":warnings, "total":files.len()}),
-    )
+    let warning_count = warnings.len();
+    warnings.truncate(8);
+    bound_rows(&mut warnings, 2048)?;
+    let truncated = shortened
+        || nodes.len() < matched
+        || impact.len() < affected
+        || links.len() < edge_total
+        || warnings.len() < warning_count;
+    Ok(json!({
+        "scope":"project", "path":focus, "total":files.len(), "matched_total":matched,
+        "edge_total":edge_total, "uncertain_edges":uncertain, "impact_total":affected,
+        "nodes":nodes, "edges":links, "impact":impact, "truncated":truncated,
+        "warnings":warnings, "warning_count":warning_count
+    }))
 }
 
 #[cfg(test)]
@@ -377,34 +289,12 @@ mod tests {
     use super::super::luau::Require;
     use super::*;
 
-    #[test]
-    fn query_string_roundtrips_unicode_and_encoded_separators_once() {
-        let p = parse("query=%E2%9C%93+%2B+%26%3D%252F&path=src%2FGr%C3%BC%C3%9Fe+%23.lua&limit=1")
-            .unwrap();
-        assert_eq!(p.query, "✓ + &=%2F");
-        assert_eq!(p.path.as_deref(), Some("src/Grüße #.lua"));
-        assert_eq!(p.limit, 1);
-        assert_eq!(parse("").unwrap().limit, 80);
-        for bad in [
-            "limit=0",
-            "limit=101",
-            "limit=-1",
-            "limit=1&%6Cimit=1",
-            "scope=project",
-            "path=%2E.%2Fsecret",
-            "path=C%3A%5Cdir",
-            "path=%2Froot",
-            "path=",
-            "query=%",
-            "query=%F",
-            "query=%G7",
-            "query=%C0%A0",
-            "query=%00",
-            "query=%🧪",
-        ] {
-            assert!(parse(bad).is_err(), "{bad}");
+    fn request(query: &str, path: Option<&str>, limit: usize) -> Params {
+        Params {
+            query: query.into(),
+            path: path.map(Into::into),
+            limit,
         }
-        assert!(parse(&format!("query={}", "x".repeat(1025))).is_err());
     }
 
     fn source(path: &str, dependency: Option<&str>) -> Source {
@@ -467,7 +357,7 @@ mod tests {
         ];
         let edges = graph::resolve(&files);
         let impact = graph::impact(&edges, "Model.lua", files.len());
-        let params = parse("path=Model.lua&query=Leaf&limit=2").unwrap();
+        let params = request("Leaf", Some("Model.lua"), 2);
         let selected = select(&files, &edges, &impact, &params);
         let paths: Vec<_> = selected.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["Model.lua", "Leaf.lua", "Consumer.lua", "UI.lua"]);
@@ -479,9 +369,9 @@ mod tests {
         assert_eq!(subset.len(), 1);
         assert_eq!(subset[0].to.as_deref(), Some("Model.lua"));
         assert!(!warnings.is_empty());
-        let none = parse("query=Absent").unwrap();
+        let none = request("Absent", None, 8);
         assert!(select(&files, &edges, &[], &none).is_empty());
-        let found = select(&files, &edges, &[], &parse("query=UI.lua").unwrap());
+        let found = select(&files, &edges, &[], &request("UI.lua", None, 8));
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].path, "UI.lua");
         assert_eq!(found[1].path, "Consumer.lua");

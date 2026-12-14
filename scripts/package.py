@@ -10,7 +10,8 @@ script's directory).
 
 Each archive contains the executable (braindead or braindead.exe),
 renium-plugin.json, AGENTS.md, README.md, LICENSE and THIRD_PARTY_NOTICES.txt
-at its root. The accompanying <archive>.sha256 file uses `sha256sum` format.
+at its root, plus the README banner at assets/astra/banner.svg.
+The accompanying <archive>.sha256 file uses `sha256sum` format.
 
 Before packaging, the version in Cargo.toml must equal the top-level
 "version" of renium-plugin.json (and the tag, when --tag is given).
@@ -36,7 +37,10 @@ from pathlib import Path
 
 NAME = "braindead"
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = ("renium-plugin.json", "AGENTS.md", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.txt")
+DOCS = (
+    "renium-plugin.json", "AGENTS.md", "README.md", "assets/astra/banner.svg",
+    "LICENSE", "THIRD_PARTY_NOTICES.txt",
+)
 
 # Rust target triple -> (platform label in the archive name, archive format)
 TARGETS = {

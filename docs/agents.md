@@ -76,6 +76,27 @@ Read `get --id ID` before editing. Use its exact `updated` value or the
 Resend `--path FILE` only after rechecking the file. On `revision_conflict`,
 reread and reconcile before retrying. Link notes within one scope.
 
+## Migrating from the dashboard
+
+After 0.6.0 the local HTTP server and its private URLs are gone. Use the
+same game directory and local memory home. No data export is needed.
+The commands below work through CLI JSON, MCP and Renium.
+
+| Former view | Agent workflow |
+| --- | --- |
+| Memory and links | Page through `inspect --scope project` using `next_offset`. Sort the combined rows locally. Use `inspect --id ID` for incoming and outgoing links and `get --id ID` for the body. |
+| Review filters | Combine `inspect --status changed` and `inspect --status unavailable` for stale sources. For any negative feedback, combine `--vote unhelpful` and `--vote mixed`. |
+| Editor | Pass the current revision to `update --id ID --revision REVISION --title TITLE` or use `--text TEXT`. Reread on conflict. |
+| Architecture | Start with `architecture --path FILE`. For truncated views, page through `code`, `graph --path FILE` and `impact --path FILE` with `--offset`. |
+| Timeline | Filter private events with `timeline --query "run:1 side:client kind:remote"`. Pass `nextOffset` as `--offset` for the next page. |
+
+Scope filters apply to one request. They do not restrict an agent session.
+Without a filter, `inspect` and `list` can include all three scopes. When
+sharing project notes, repeat `--scope project` on each supported request
+and use only IDs from that selection for `get` and `update`. Those commands
+derive the scope from the ID. `architecture` shows project references only.
+Keep `timeline` and `results` private.
+
 ## Handle failures
 
 With `--json`, parse successful output from stdout and errors from stderr

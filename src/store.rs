@@ -94,7 +94,7 @@ fn file_digest(root: &Path, path: &str) -> Result<String> {
     Ok(hash.to_hex().to_string())
 }
 
-fn scope_of(id: &str) -> Result<&'static str> {
+pub(crate) fn scope_of(id: &str) -> Result<&'static str> {
     let (prefix, hex) = id.split_once('-').context("Expected a memory id")?;
     ensure!(
         hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -123,6 +123,12 @@ fn check_string(value: &str, name: &str, max: usize, multiline: bool) -> Result<
 }
 
 impl Entry {
+    // Keep the original revision string for conditional updates, but compare
+    // instants across older notes with different offsets or fractional digits.
+    pub(crate) fn updated_at(&self) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+        chrono::DateTime::parse_from_rfc3339(&self.updated).ok()
+    }
+
     fn validate(&self) -> Result<()> {
         ensure!(
             self.schema == 1 && scope_of(&self.id)? == self.scope,
@@ -489,7 +495,7 @@ impl Store {
                 }
             }
         }
-        entries.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
+        entries.sort_by_cached_key(|e| (std::cmp::Reverse(e.updated_at()), e.id.clone()));
         // All links stay in one scope, so a scoped scan has all possible targets.
         let present: HashSet<_> = entries.iter().map(|e| &e.id).collect();
         for e in &entries {

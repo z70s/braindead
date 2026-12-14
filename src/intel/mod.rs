@@ -197,7 +197,7 @@ pub fn dispatch(store: &Store, command: &str, args: &Args) -> Result<Value> {
         "brief" => {
             let edges = mapping::resolve(&store.root, &idx.files);
             if brief::include_observations(args) {
-                let hints = match observations::hints(store, &idx, args.query.as_deref(), 3) {
+                let hints = match observations::hints(store, &idx, args.query.as_deref(), path, 3) {
                     Ok(h) => h,
                     Err(_) => {
                         idx.warnings
