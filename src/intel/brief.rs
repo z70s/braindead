@@ -136,15 +136,90 @@ impl Pack {
 struct Query {
     terms: BTreeSet<String>,
     exact: String,
+    words: Vec<BTreeSet<String>>,
+    identifiers: Vec<(usize, String)>,
 }
 
 impl Query {
     fn new(raw: &str) -> Self {
+        let terms = recall::signals(raw);
+        // Count evidence per typed word. A single identifier can contribute
+        // several fragments and aliases, but still only answers one part.
+        let mut seen = HashSet::new();
+        let mut words = Vec::new();
+        let mut identifiers = Vec::new();
+        for word in raw.split(|c: char| !c.is_alphanumeric()) {
+            let key = word.to_lowercase();
+            if !terms.contains(&key) || !seen.insert(key.clone()) {
+                continue;
+            }
+            if word.chars().skip(1).any(char::is_uppercase) {
+                identifiers.push((words.len(), key));
+            }
+            words.push(recall::signals(word));
+        }
         Self {
-            terms: recall::signals(raw),
+            terms,
             exact: raw.trim().to_lowercase(),
+            words,
+            identifiers,
         }
     }
+
+    fn supports(&self, note: &Value) -> bool {
+        // Recall ranked the complete body. Its excerpt may omit the match.
+        if self.words.len() < 3 || note["truncated"] == true {
+            return true;
+        }
+        let heading = [&note["title"], &note["path"]]
+            .into_iter()
+            .chain(note["tags"].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut signals = recall::signals(&heading);
+        let anchored = !self.terms.is_disjoint(&signals);
+        // An explicitly named API in the title, path or tags is a focus in
+        // its own right. For a body-only mention the query must lead with it.
+        if self.identifiers.iter().any(|(_, id)| signals.contains(id)) {
+            return true;
+        }
+        // A translation or a spaced identifier may have no literal overlap
+        // at all. Preserve a specific concept in the heading in that case.
+        // A literal and its own concept still count as just one word.
+        let translated = self.terms.intersection(&signals).any(|s| {
+            s.strip_prefix('@')
+                .is_some_and(|c| !recall::broad_concept(c))
+        });
+        signals.extend(recall::signals(note["text"].as_str().unwrap_or_default()));
+        if translated
+            && self
+                .terms
+                .intersection(&signals)
+                .all(|s| s.starts_with('@'))
+        {
+            return true;
+        }
+        if let Some((0, id)) = self.identifiers.first()
+            && signals.contains(id)
+        {
+            return true;
+        }
+        // Require independent support. In longer searches two incidental
+        // body mentions alone are weaker than a match in the note metadata.
+        let required = if anchored || self.words.len() == 3 {
+            2
+        } else {
+            3
+        };
+        self.words
+            .iter()
+            .filter(|w| !w.is_disjoint(&signals))
+            .take(required)
+            .count()
+            == required
+    }
+
     fn score(&self, text: &str) -> usize {
         if self.exact.is_empty() {
             return 0;
@@ -410,14 +485,18 @@ fn memory_row(note: &Value, bytes: usize) -> (Value, Value, bool) {
 fn select<'a>(
     notes: &[&'a Value],
     path: Option<&str>,
-    ranked: bool,
+    query: Option<&Query>,
     cap: usize,
 ) -> (Vec<&'a Value>, bool) {
     let direct = |n: &Value| path.is_some() && n["path"].as_str() == path;
-    if !ranked {
+    let Some(query) = query else {
         return (notes.iter().copied().take(cap).collect(), notes.len() > cap);
-    }
-    let mut order: Vec<_> = notes.to_vec();
+    };
+    let mut order: Vec<_> = notes
+        .iter()
+        .copied()
+        .filter(|n| direct(n) || query.supports(n))
+        .collect();
     order.sort_by_key(|n| (!direct(n), std::cmp::Reverse(rank(n))));
     let best = order.iter().map(|n| rank(n)).max().unwrap_or(0);
     let strong: Vec<_> = order
@@ -530,8 +609,8 @@ fn compose(
         .collect();
     let (playtests, advice): (Vec<&Value>, Vec<&Value>) =
         notes.iter().copied().partition(|m| m["kind"] == "playtest");
-    let (advice, more_advice) = select(&advice, path, focused, caps.memories);
-    let (playtests, more_tests) = select(&playtests, path, focused, caps.tests);
+    let (advice, more_advice) = select(&advice, path, focused.then_some(&q), caps.memories);
+    let (playtests, more_tests) = select(&playtests, path, focused.then_some(&q), caps.tests);
     let mut partial = more_advice || more_tests;
 
     // Files: the requested path, then real matches, then one hop.
@@ -871,6 +950,45 @@ mod tests {
     }
 
     #[test]
+    fn long_queries_require_more_than_one_topic_or_incidental_body_mentions() {
+        let note = json!({
+            "id":"p-1","kind":"fix","scope":"project","score":700,
+            "title":"Vehicle tuning","tags":["speed","TuneAxle"],
+            "text":"Lower speed for carts. The inspector reads wheel values through ReadWheelStats."
+        });
+        for (query, keep) in [
+            ("speed", true),
+            ("wheel values", true),
+            ("ReadWheelStats pressure threshold calibration", true),
+            ("pressure threshold calibration TuneAxle", true),
+            ("vehicle speed handling changes", true),
+            ("texture compression download speed", false),
+            ("racing lap records wheel ReadWheelStats", false),
+            ("texture compression download speed speed", false),
+        ] {
+            let result = compose(&empty(), &[], &ask(query), 900, &[], |_, _| {
+                Ok(json!({"results":[note]}))
+            })
+            .unwrap();
+            assert_eq!(ids(&result["memories"]).len(), usize::from(keep), "{query}");
+            check_bytes(&result, 900);
+        }
+        let mut clipped = note;
+        clipped["truncated"] = json!(true);
+        assert!(Query::new("other terms beyond excerpt").supports(&clipped));
+    }
+
+    #[test]
+    fn specific_translations_survive_without_literal_overlap() {
+        let note = json!({"title":"Set up a countdown","text":"Use GetServerTimeNow."});
+        assert!(Query::new("Wann endet die Rundenzeit genau").supports(&note));
+        let generic = json!({"title":"ScreenGui","text":"Menu layout"});
+        assert!(
+            !Query::new("Benutzeroberfläche in mehrere Sprachen übersetzen").supports(&generic)
+        );
+    }
+
+    #[test]
     fn no_hits_give_an_almost_empty_brief() {
         let mut f = file("src/server/Lobby.lua");
         facts(
@@ -1147,7 +1265,7 @@ mod tests {
         for i in 1..18 {
             save(i, "project", "fix", "Checkout validation");
         }
-        for query in ["Checkout", "init"] {
+        for query in ["Checkout", "init", "Checkout validation max quantity"] {
             let args = Args {
                 path: Some("module0\\init.luau".into()),
                 scope: Some("project".into()),

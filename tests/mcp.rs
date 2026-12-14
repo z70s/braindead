@@ -26,6 +26,10 @@ fn budgeted_project_tools_over_stdio() {
         let reply = call("brief", json!({"query":"Prices.quote","budget":600}));
         assert_eq!(reply["isError"], false, "{reply}");
         let result = &reply["structuredContent"];
+        assert_eq!(
+            serde_json::from_str::<Value>(reply["content"][0]["text"].as_str().unwrap()).unwrap(),
+            *result
+        );
         assert!(result.to_string().len() <= 1800);
         assert!(result.to_string().contains("Prices.luau"));
         let impact = call("impact", json!({"path":"Prices.luau","depth":1}));
@@ -177,6 +181,32 @@ fn run_server(game: &Path, home: &Path, modern: bool, test: impl FnOnce(&mut Cal
     let fields = &learn["inputSchema"]["properties"];
     assert_eq!(fields.as_object().unwrap().len(), 1);
     assert_eq!(fields["report"]["type"], "object");
+
+    // Keep single-use enums inline without losing optional null values.
+    let fields = |name: &str| {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        &tool["inputSchema"]["properties"]
+    };
+    assert_eq!(
+        fields("brief")["scope"]["enum"],
+        json!(["project", "private", "global", null])
+    );
+    assert_eq!(
+        fields("save")["kind"]["enum"],
+        json!([
+            "decision",
+            "fix",
+            "playtest",
+            "handoff",
+            "task",
+            "rule",
+            "knowledge"
+        ])
+    );
+    assert_eq!(
+        fields("feedback")["vote"]["enum"],
+        json!(["helpful", "unhelpful", "reset"])
+    );
 
     test(&mut |name, args| request("tools/call", json!({"name":name, "arguments":args})));
     drop(input);

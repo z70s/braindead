@@ -1,0 +1,143 @@
+{
+  "dataset_version": "transfer-1",
+  "notes": [
+    {
+      "key": "datastore_session_lock",
+      "domain": "DataStore / Persistence",
+      "kind": "fix",
+      "tags": "datastore,persistence,teleport,duplication",
+      "title": "Prevent inventory duplication during teleport with DataStore session locking",
+      "text": "Write a unique server JobId and heartbeat timestamp into the player profile key via UpdateAsync before granting items. Reject load attempts when another server still holds an active lock and retry with exponential backoff after teleporting between places.",
+      "de": "Wie verhindern wir doppelte Gegenstände beim Serverwechsel in der Datenspeicherung?",
+      "en": "How do we stop item cloning when players teleport between servers?"
+    },
+    {
+      "key": "remote_cooldown_validation",
+      "domain": "Networking / Security",
+      "kind": "rule",
+      "tags": "security,networking,combat,anticheat",
+      "title": "Validate weapon fire rate and hit distance strictly on the server",
+      "text": "Never trust client-supplied damage values or target positions inside CombatRemote. Track per-player last shot timestamps on the server, enforce magazine ammo counts, and verify line-of-sight with a server raycast before applying humanoid damage.",
+      "de": "Schadensberechnung und Schussfrequenz serverseitig gegen Cheater absichern",
+      "en": "Server-side sanity checks for weapon fire rate and damage exploits"
+    },
+    {
+      "key": "vehicle_network_owner",
+      "domain": "Physics / Vehicles",
+      "kind": "fix",
+      "tags": "physics,vehicles,network-ownership,latency",
+      "title": "Transfer boat assembly network ownership to the seated driver",
+      "text": "When a player enters the VehicleSeat, call SetNetworkOwner on the hull PrimaryPart so steering responds immediately without round-trip lag. Reset ownership back to nil when the driver exits or disconnects to stop anchored drift.",
+      "de": "Boot lenkt verzögert weil der Server die Physik statt dem Fahrer berechnet",
+      "en": "Fix sluggish steering lag on player-driven boats"
+    },
+    {
+      "key": "mobile_hud_inset",
+      "domain": "UI / Mobile Layout",
+      "kind": "decision",
+      "tags": "ui,mobile,touch,layout",
+      "title": "Offset top-bar HUD buttons below Roblox core controls using GuiInset",
+      "text": "Query GuiService:GetGuiInset() and bind ScreenInsets to CoreUISafeInsets on the main HUD ScreenGui. Keep action buttons at least 48px wide on touch screens so thumb controls never overlap the mobile jump button or notch.",
+      "de": "Schaltflächen oben am Bildschirm werden auf dem Handy von der Systemleiste überdeckt",
+      "en": "Keep touchscreen HUD buttons clear of the top bar and screen notch"
+    },
+    {
+      "key": "shadow_distance_lod",
+      "domain": "Rendering / Performance",
+      "kind": "playtest",
+      "tags": "rendering,lighting,fps,optimization",
+      "title": "Disable CastShadow on distant foliage to stabilize low-end frame rate",
+      "text": "Playtesting on older tablets showed GPU frame times spiking above 28ms in the forest zone under Future lighting. Turning off CastShadow on small grass and leaf MeshParts outside the village cut draw overhead and restored steady 60 FPS.",
+      "de": "Framerate bricht im Wald auf schwachen Geräten wegen Schattenberechnung ein",
+      "en": "Low FPS in forest area caused by foliage shadow rendering"
+    },
+    {
+      "key": "npc_waypoint_blocked",
+      "domain": "NPC AI / Pathfinding",
+      "kind": "fix",
+      "tags": "ai,npc,pathfinding,navigation",
+      "title": "Recompute PathfindingService route when an NPC hits a moving door",
+      "text": "Subscribe to Path.Blocked and discard stale waypoints whenever the blocked index is ahead of the current step. Include AgentCanJump and custom PassableDoor PathfindingModifier labels so guards navigate through sliding gates without stalling.",
+      "de": "Gegner bleiben vor beweglichen Türen stehen und finden keinen neuen Weg",
+      "en": "Guards get stuck at sliding doors instead of recalculating their path"
+    },
+    {
+      "key": "footstep_sound_pool",
+      "domain": "Audio / Spatial Sound",
+      "kind": "knowledge",
+      "tags": "audio,sound,pooling,memory",
+      "title": "Pool spatial footstep Sound instances instead of creating new ones per stride",
+      "text": "Instantiating and destroying Sound objects on every running step triggers garbage collection hitches in crowded lobbies. Preallocate a small ring buffer of Sound instances parented to attachments and vary PlaybackSpeed slightly for natural audio.",
+      "de": "Schrittgeräusche verursachen Ruckler durch ständiges Erstellen neuer Tonobjekte",
+      "en": "Avoid GC stutters from spawning fresh footstep audio on every step"
+    },
+    {
+      "key": "devproduct_receipt_idempotency",
+      "domain": "Monetization / Marketplace",
+      "kind": "rule",
+      "tags": "monetization,marketplace,receipts,payments",
+      "title": "Make ProcessReceipt idempotent by storing processed PurchaseId hashes",
+      "text": "MarketplaceService.ProcessReceipt may invoke the callback multiple times for the same developer product purchase. Record each granted PurchaseId inside the player save data before returning PurchaseGranted, and return NotProcessedYet if saving fails.",
+      "de": "Entwicklerprodukt-Käufe dürfen nicht doppelt gutgeschrieben werden bei erneutem Aufruf",
+      "en": "Prevent double-granting purchases when MarketplaceService receipt callbacks fire twice"
+    },
+    {
+      "key": "streaming_persistent_boss",
+      "domain": "Streaming / World Replication",
+      "kind": "decision",
+      "tags": "streaming,replication,map,world",
+      "title": "Mark the raid boss arena model as Atomic under StreamingEnabled",
+      "text": "With Workspace.StreamingEnabled active, clients occasionally saw boss attacks before the floor pillars streamed in. Setting ModelStreamingMode to Atomic on the arena assembly guarantees collision geometry and visual parts arrive together.",
+      "de": "Boden und Säulen in der Boss-Arena laden zu spät nach beim Betreten",
+      "en": "Ensure boss arena geometry loads completely together with streaming enabled"
+    },
+    {
+      "key": "maid_heartbeat_cleanup",
+      "domain": "Lifecycle / Memory Leaks",
+      "kind": "fix",
+      "tags": "memory-leak,cleanup,runservice,lifecycle",
+      "title": "Disconnect RunService Heartbeat listeners when round cleanup destroys props",
+      "text": "Each minigame round attached a Heartbeat callback to spin hazard blades but never disconnected it on round end, leaking closure references to destroyed models. Register every event connection in a round Trove and call Clean on teardown.",
+      "de": "Speicherverbrauch steigt nach jeder Spielrunde weil Ereignis-Verbindungen aktiv bleiben",
+      "en": "Memory grows every round because Heartbeat loop connections are never disconnected"
+    }
+  ],
+  "negative_probes": [
+    {
+      "key": "neg_de_badge",
+      "lang": "de",
+      "topic": "BadgeService / Achievements",
+      "query": "Wie vergebe ich ein Abzeichen wenn jemand das Tutorial abschließt?"
+    },
+    {
+      "key": "neg_en_chat",
+      "lang": "en",
+      "topic": "TextChatService / Channels",
+      "query": "Configure team chat channels and custom bubble colors in TextChatService"
+    },
+    {
+      "key": "neg_de_localization",
+      "lang": "de",
+      "topic": "Localization / Translations",
+      "query": "Übersetzungstabelle für Spanisch und Französisch in der Benutzeroberfläche laden"
+    },
+    {
+      "key": "neg_en_animation",
+      "lang": "en",
+      "topic": "AnimationTrack Blending",
+      "query": "Blend upper-body reload animations with lower-body walk cycles using AnimationTrack priority"
+    },
+    {
+      "key": "neg_de_group_rank",
+      "lang": "de",
+      "topic": "GroupService / VIP Chat Tags",
+      "query": "Gruppenrang eines Spielers abfragen für exklusive VIP-Chat-Titel"
+    },
+    {
+      "key": "neg_en_camera_tween",
+      "lang": "en",
+      "topic": "Camera Cutscene / TweenService",
+      "query": "Orbit the cutscene camera around the lobby fountain with TweenService"
+    }
+  ]
+}

@@ -10,60 +10,91 @@ use std::sync::LazyLock;
 // One concept per line. An API can contribute both a broad category and a
 // specific signal, such as persistence plus a request budget.
 const VOCABULARY: &str = "
-persistence persist persistenz datastore datastores datastoreservice getdatastore updateasync setasync getasync profilestore profileservice save saving saved progress saves spielstand spielstände fortschritt spielerfortschritt spielerdaten speichern gespeichert speicherung datenverlust
+persistence persist persistenz datastore datastores datastoreservice getdatastore updateasync setasync getasync profilestore profileservice save saving saved progress saves spielstand spielstände fortschritt spielerfortschritt spielerdaten speichern gespeichert speicherung datenverlust dataloss savegame savegames speicherstand datenspeicher sichern gesichert
 throttle throttled throttling budget budgets requestbudget getrequestbudgetforrequesttype datastorerequesttype ratelimit queued queue quota drosseln drosselung gedrosselt anfragelimit kontingent warteschlange
 retry retries retrying backoff transient wiederholen wiederholung versuch erneut
 sessionlock lock locking ownership profileservice profilestore loadprofileasync sitzung sperren sperre
 leaderboard leaderboards ranking ranks highscore ordereddatastore getordereddatastore getsortedasync rangliste bestenliste punktestand platzierung
-respawn respawning respawns characteradded characterremoving loadcharacter loadcharacterasync spawnlocation died dies death sterben stirbt tod wiederbeleben wiedereinstieg wiedererscheinen
-joining joined joins join playeradded beitreten beitritt spielbeitritt
-leaving left leave disconnect disconnects disconnected disconnecting playerremoving bindtoclose verlassen verlässt getrennt trennen verbindungsabbruch
-purchase purchases buying buy bought payment checkout receipt receipts processreceipt purchasegranted developerproduct devproduct promptproductpurchase marketplace marketplaceservice robux kauf kaufen gekauft käufe bezahlung kaufbeleg transaktion
+respawn respawning respawns gestorben characteradded characterremoving loadcharacter loadcharacterasync spawnlocation died dies death sterben stirbt tod wiederbeleben wiedereinstieg wiedererscheinen
+joining joined joins join rejoin playeradded beitreten betreten beitritt spielbeitritt
+leaving left leave disconnect disconnects disconnected disconnecting playerremoving bindtoclose quit quits quitting shutdown herunterfahren verlassen verlässt getrennt trennen verbindungsabbruch
+purchase purchases buying buy bought payment checkout receipt receipts processreceipt purchasegranted developerproduct devproduct promptproductpurchase marketplace marketplaceservice robux kauf kaufen gekauft käufe einkauf bezahlung bezahlen zahlung kaufbeleg transaktion
 receipt receipts processreceipt purchaseid purchasegranted notprocessedyet developerproduct devproduct beleg kaufbeleg quittung
-shop storefront merchant laden geschäft handelsplatz
-duplicates duplicate duplication dupe dupes duplicating double twice doppelt doppelte zweimal duplikate idempotent idempotency mehrfach
+shop storefront merchant geschäft handelsplatz händler verkaufen verkauf
+duplicates duplicate duplication dupe dupes duplicating double twice doppel doppelt doppelte zweimal duplikate idempotent idempotency mehrfach
 gamepass gamepasses userownsgamepassasync promptgamepasspurchase spielpass
 currency economy coins coin cash money gold gems geld münzen münze währung wirtschaft leaderstats
 reward rewards grant granting payout prize bonus belohnung gewinn auszahlen gutschrift
 loot treasure chest chests drops rarity lootbox schatz truhe beute seltenheit
-inventory items backpack tool tools inventar rucksack gegenstände werkzeuge
+inventory items backpack tool tools inventar rucksack gegenstand gegenstände werkzeuge
 trade trades trading exchange handeln handel tauschen tausch
 remotes rpc networking remote remoteevent remotefunction fireserver fireclient fireallclients onserverevent onclientevent invokeserver invokeclient onserverinvoke onclientinvoke netzwerk fernaufruf
 requestreply invoker invokeserver invokeclient onserverinvoke onclientinvoke remotefunction response reply antwort rückruf
 validation validate sanitize sanitization forged malicious spoof spoofed untrusted authoritative autorisierung validieren validierung prüfen überprüfen gefälscht fälschen
-security exploit exploits exploiter exploiters cheating cheats cheat cheater anticheat abuse manipulation manipulate manipulating hacking hacker tamper betrug betrügen manipulieren schummeln missbrauch
+security exploit exploits exploiter exploiters cheating cheats cheat cheater anticheat abuse manipulation manipulate manipulating hack hacking hacker tamper betrug betrüger betrügen manipulieren schummeln missbrauch
 cooldown cooldowns debounce debouncing ratelimit spam spamming abklingzeit wartezeit
-performance fps framerate framedrop lag laggy stutter stuttering framezeit bildrate einbruch ruckeln ruckelt langsam leistung optimierung optimize optimization profiler microprofiler
+performance fps framerate framedrop lag lags laggy slow ruckler stutter stuttering framezeit bildrate einbruch ruckeln ruckelt langsam leistung optimierung optimize optimization profiler microprofiler
 lighting lightingservice light lights beleuchtung licht brightness atmosphere helligkeit
 shadows shadow castshadow globalshadows shadowmap schatten schattenwurf
-rendering render renderstepped bindtorenderstep prerender quality graphics grafik darstellen zeichnen
-preload preloading preloaded preloadasync contentprovider loading assets asset vorladen vorgeladen ladebildschirm
-camera currentcamera cameratype camerasubject fieldofview viewport kamera sichtfeld
+daynight daynightcycle daytime nighttime night sunrise sunset daylight clocktime timeofday setminutesaftermidnight tageszeit tagwechsel tagundnacht tagnachtzyklus sonnenaufgang sonnenuntergang tageslicht nacht nachts
+fog foggy mist haze atmosphere fogstart fogend fogcolor nebel neblig dunst nebeldichte sichtweite
+weather rain raining snow snowfall storm thunderstorm clouds wetter regen regnen regnet schnee schneefall schneit sturm gewitter wolken
+postprocessing posteffect blureffect bloom bloomeffect colorcorrectioneffect depthoffieldeffect sunrayseffect blur depthoffield unschärfe weichzeichnen tiefenschärfe farbkorrektur sonnenstrahlen
+particles particle particleemitter emit vfx sparkles partikel partikeleffekt partikeleffekte funken
+rendering render renderstepped bindtorenderstep prerender quality qualität graphics grafik darstellen zeichnen
+preload preloading preloaded preloadasync contentprovider loading assets asset ladezeit vorladen vorgeladen ladebildschirm
+camera currentcamera cameratype camerasubject fieldofview viewport zoom cutscene kamera sichtfeld
+firstperson lockfirstperson egosicht egoperspektive egokamera ichperspektive
+thirdperson overtheshoulder shouldercamera verfolgerkamera schulterkamera schulterperspektive außenansicht
+camerazoom zoom zooming zoomin zoomout cameraminzoomdistance cameramaxzoomdistance zoomdistance zoomabstand kameradistanz zoomen heranzoomen herauszoomen
+cutscene cutscenes cinematic cinematics scene scenes scriptable interpolateto camerapath zwischensequenz zwischensequenzen filmsequenz szene szenen kamerafahrt kamerafahrten
+spectate spectating spectator spectators spectatormode camerasubject zuschauen zuschauer zuschauermodus beobachten beobachtermodus
+camerashake screenshake shaking wackeln wackelt zittern zittert kamerawackeln kamerazittern bildschirmwackeln
 memory leaks leak connections cleanup disconnecting rbxscriptconnection destroy janitor maid speicherleck speicherverbrauch aufräumen
-ui gui hud interface screengui playergui startergui billboardgui textlabel uilistlayout uiscale benutzeroberfläche oberfläche anzeige
+ui gui hud interface screengui playergui startergui billboardgui textlabel uilistlayout uiscale menu menus menü menüs benutzeroberfläche oberfläche anzeige
 layout position anchorpoint uilistlayout uigridlayout alignment automaticsize scrollingframe padding ausrichtung anordnung abstand
 scaling scale sizes resizing resolution uiscale udim2 aspectratio uiaspectratioconstraint uisizeconstraint auflösung skalieren skalierung größe seitenverhältnis
-buttons button textbutton imagebutton mousebutton1click activated click clicks clicking geklickt klicken schaltfläche knopf
-input controls touch userinputservice contextactionservice keyboard keycode gamepad tastatur steuerung eingabe
+buttons button textbutton imagebutton mousebutton1click activated click clicks clicking geklickt klicken drücken schaltfläche knopf
+scrolling scroll scrollingframe canvassize automaticcanvassize canvasposition scrollbar scrollbarthickness scrollen bildlauf bildlaufleiste scrollleiste
+textbox textinput placeholdertext focuslost capturefocus releasefocus cleartextonfocus textfeld eingabefeld texteingabe platzhaltertext
+dragging drag draggable dragdrop draganddrop dragdetector uidragdetector dragstart dragend ziehen verschieben verschiebbar
+input controls touch userinputservice contextactionservice keyboard keycode keybind keybinds hotkey mouse gamepad tastatur taste tasten maus steuerung eingabe
 mobile phone phones tablet smartphone touch touchenabled handy mobil berührung
-pathfinding pathfindingservice computepathasync createpath computeasync waypoint waypoints getwaypoints pathwaypointaction movetofinished moveto navigation navigate routing route routefinding obstacles obstacle blocked stuck wege weg wegfindung laufen hindernis feststecken steckenbleiben
+pathfinding pathfindingservice computepathasync createpath computeasync waypoint waypoints getwaypoints pathwaypointaction movetofinished moveto navigation navigate navigieren pfad pfadfindung routing route routefinding obstacles obstacle blocked stuck wege weg wegfindung laufen hindernis feststecken steckenbleiben
 stairs stair steps step stairway climbing climb jump jumping agentcanjump agentcanclimb waypointspacing pathwaypointaction treppe stufe klettern springen sprung
 movement move moving walking walks walk running humanoid humanoidrootpart walkspeed movedirection bewegung bewegen bewegen laufen gehen
+sprint sprinting sprints walkspeed stamina sprinten sprintet rennen rennt ausdauer
+jumping jump jumps jumped jumppower jumpheight usejumppower jumprequest doublejump springen springt sprung sprunghöhe sprungkraft doppelsprung
+swimming swim swims underwater submerged water watercolor watertransparency waterwavesize schwimmen schwimmt tauchen unterwasser wasser
 speed walkspeed speedhack speeds velocity assemblylinearvelocity geschwindigkeit tempo schnell
-collision collisions collisiongroup cancollide physicsservice collisiongroupsetcollidable registercollisiongroup collide colliding clipping noclip overlap wall walls wand wände kollision kollisionen kollidieren zusammenstoß
+collision collisions collisiongroup cancollide physicsservice collisiongroupsetcollidable registercollisiongroup collide colliding clipping noclip hitbox hitboxes overlap wall walls wand wände kollision kollisionen kollidieren zusammenstoß
 physics physicsservice mass assemblymass vectorforce linearvelocity constraints anchored constraint physik kraft masse verankern
+gravity falling freefall freefalling schwerkraft gravitation fallgeschwindigkeit fallen fällt freierfall
+weld welds welding welded weldconstraint rigidconstraint schweißen verschweißen verschweißt schweißverbindung
+raycast raycasting raycasts raycastparams raycastresult findpartonray lineofsight sichtlinie sichtkontakt strahl strahlen
 ownership networkownership setnetworkowner getnetworkowner setnetworkownershipauto vehicle vehicles vehicleseat netzwerkbesitz besitzer fahrzeug
+driving drive driver vehicleseat steer steering throttlefloat steerfloat vehicle car boat fahren fahrer lenken lenkung fahrzeug auto boot
 tags tag tagged tagging gettagged addtag removetag hastag collectionservice getinstanceaddedsignal getinstanceremovedsignal markierung markieren markiert kennzeichnen
+attributes attribute setattribute getattribute getattributes attributechanged getattributechangedsignal attribut attributänderung attributwert
 interaction interact interacting trigger triggered proximityprompt proximitypromptservice clickdetector interaktion interagieren auslösen annäherung
+contact touched touchended cantouch gettouchingparts touching berühren berührt berührung berührungserkennung
+pickup pickups collecting collect collectible collectibles pickupitem einsammeln sammeln gesammelt aufsammeln aufheben aufgehoben sammelobjekte
 door doors gate gates unlock opening open schalter tür türen tor öffnen entriegeln
 events event signals signal connect connected disconnect fire bindableevent rbxscriptconnection onserverevent onclientevent fired touched ereignis verbinden verbindung
 clock clocks serverclock servertime getservertimenow countdown countdowns timer timers roundtimer roundtime uhr uhren rundenzeit rundentimer restzeit zeitgeber serverzeit uhrzeit zeitsynchronisation
-timing delay timeout waits wait waiting infiniteyield waitforchild findfirstchild hängt warten zeitüberschreitung
+timing delay timeout waits wait waiting infiniteyield waitforchild findfirstchild hängt warten verzögerung verzögern zeitüberschreitung
 teleport teleportation teleports teleportservice teleportasync teleportieren serverwechsel
 matchmaking matchmaker lobby lobbies queue teleportasync teleportoptions teleporttoprivateserver reserveserver reserveserverasync reservedserveraccesscode privateserver matchmakingservice spielersuche reservieren
 messaging messagingservice publishasync subscribeasync crossserver broadcast benachrichtigung nachricht veröffentlichen
-textfilter moderation censor filterstringasync textservice getnonchatstringforbroadcastasync filtered filtering inappropriate zensur filtern moderieren
+chat textchat textchatservice textchannel textchatmessage chatted bubblechat bubblechatconfiguration chatten chatnachricht chatnachrichten sprechblase sprechblasen
+teams team teammates teamcolor autoassignable mannschaft mannschaften teamwechsel teamzuweisung teammitglieder
+npc npcs nonplayercharacter bots bot nichtspielercharakter nichtspielercharaktere computergesteuert
+health hitpoints maxhealth healthchanged takedamage damage healing heal regeneration healthbar gesundheit lebenspunkte lebensanzeige lebensbalken schaden heilen heilung
+quests quest missions mission objectives questlog auftrag aufträge missionen missionsziel questgeber
+checkpoint checkpoints spawnlocation respawnlocation obby kontrollpunkt kontrollpunkte speicherpunkt zwischenziel wiederbelebungspunkt
+textfilter moderation censor filterstringasync chatfilter textservice getnonchatstringforbroadcastasync filtered filtering inappropriate zensur filtern moderieren
 animation animations animator animationtrack loadanimation animationen animieren
+tween tweening tweens tweenservice tweeninfo easingstyle easingdirection lerp interpolation interpolieren überblenden einblenden ausblenden übergang übergänge
 sound sounds soundservice audio music musik ton geräusch
 streaming streamingenabled requeststreamaroundasync nachladen
 replication replicate replicatedstorage replicated replizieren replikation
@@ -113,7 +144,116 @@ fn lookup(word: &str) -> Option<&'static Concepts> {
             return Some(concepts);
         }
     }
+    // English spelling changes: replies, retried, purchasing, scaled, lagging.
+    for ending in ["ies", "ied"] {
+        if let Some(base) = word.strip_suffix(ending)
+            && base.len() >= 3
+            && let Some(concepts) = ALIASES.get(&format!("{base}y"))
+        {
+            return Some(concepts);
+        }
+    }
+    for ending in ["ing", "ed", "er"] {
+        let Some(base) = word.strip_suffix(ending) else {
+            continue;
+        };
+        if base.len() >= 3
+            && let Some(concepts) = ALIASES.get(&format!("{base}e"))
+        {
+            return Some(concepts);
+        }
+        let bytes = base.as_bytes();
+        if bytes.len() >= 4
+            && bytes[bytes.len() - 1] == bytes[bytes.len() - 2]
+            && bytes[bytes.len() - 1].is_ascii_alphabetic()
+            && let Some(concepts) = ALIASES.get(&base[..base.len() - 1])
+        {
+            return Some(concepts);
+        }
+    }
+    infinitive(word)
+}
+
+// German verb forms (speichert, teleportiert, speicherte) and -ung nouns
+// (Sperrung) only count when they lead back to a known infinitive. The bare
+// stem is never tried, so English words such as "joint" do not become "join".
+fn infinitive(word: &str) -> Option<&'static Concepts> {
+    for ending in ["ungen", "ung", "test", "tet", "ten", "te", "st", "t"] {
+        if let Some(base) = word.strip_suffix(ending)
+            && base.len() >= 4
+        {
+            for suffix in ["en", "n"] {
+                if let Some(concepts) = ALIASES.get(&format!("{base}{suffix}")) {
+                    return Some(concepts);
+                }
+            }
+        }
+    }
     None
+}
+
+// Generic heads and modifiers that may complete a compound without adding a
+// concept of their own, as in Kaufvorgang or Spielerdaten.
+fn filler(word: &str) -> bool {
+    const WORDS: &str = "
+        spieler spiel daten datenbank system fehler problem anfrage skript objekt server client
+        ablauf zeit menue figur wert dienst fenster bildschirm gruppe punkt logik verwaltung
+        handler manager controller einstellung vorgang vorgaenge bereich zustand status funktion
+        modus regel berechnung";
+    static FILLER: LazyLock<HashSet<&str>> = LazyLock::new(|| WORDS.split_whitespace().collect());
+    FILLER.contains(word)
+        || ["e", "n", "s", "en", "es"].iter().any(|ending| {
+            word.strip_suffix(ending)
+                .is_some_and(|base| base.len() >= 4 && FILLER.contains(base))
+        })
+}
+
+fn part(word: &str, out: &mut Concepts) -> bool {
+    if let Some(found) = lookup(word) {
+        out.extend(found);
+        return true;
+    }
+    filler(word)
+}
+
+// A German modifier is often a bare verb stem: Speicher-fehler, Lade-zeit.
+fn modifier(word: &str, out: &mut Concepts) -> bool {
+    if part(word, out) {
+        return true;
+    }
+    if word.len() < 4 {
+        return false;
+    }
+    for suffix in ["en", "n"] {
+        if let Some(found) = ALIASES.get(&format!("{word}{suffix}")) {
+            out.extend(found);
+            return true;
+        }
+    }
+    false
+}
+
+// Every part of a compound must be known, so an unknown modifier such as the
+// "work" in "workshop" never lends its head's concept to the whole word. One
+// level of nesting covers three-part words such as Spielerkollisionsgruppen.
+fn split(word: &str, depth: u8, out: &mut Concepts) -> bool {
+    for i in (3..=word.len().saturating_sub(3)).rev() {
+        let (left, right) = word.split_at(i);
+        let mut found = Concepts::new();
+        // Only recurse after recognizing a prefix. Retrying every unknown
+        // prefix recursively would make unrelated identifiers expensive.
+        if !modifier(left, &mut found) {
+            continue;
+        }
+        let mut tail = |r: &str| {
+            part(r, &mut found) || (depth > 0 && r.len() >= 7 && split(r, depth - 1, &mut found))
+        };
+        if tail(right) || right.strip_prefix('s').is_some_and(tail) {
+            out.extend(found);
+            return true;
+        }
+    }
+    false
 }
 
 fn expand(word: &str, out: &mut Concepts) {
@@ -125,59 +265,18 @@ fn expand(word: &str, out: &mut Concepts) {
         out.extend(found);
         return;
     }
-    if word.len() < 7 || !word.is_ascii() {
+    // Weak German participles: gesperrt, getestet. Strong ones such as
+    // "geladen" stay unknown instead of guessing a noun.
+    if word.ends_with('t')
+        && let Some(inner) = word.strip_prefix("ge")
+        && inner.len() >= 4
+        && let Some(found) = lookup(inner)
+    {
+        out.extend(found);
         return;
     }
-    // Both halves of a compound must be known, including linking s.
-    let filler = |w: &str| {
-        matches!(
-            w,
-            "spieler"
-                | "spiel"
-                | "daten"
-                | "datenbank"
-                | "system"
-                | "fehler"
-                | "problem"
-                | "anfrage"
-                | "anfragen"
-                | "skript"
-                | "objekt"
-                | "server"
-                | "client"
-                | "ablauf"
-                | "zeit"
-                | "menue"
-                | "objekte"
-                | "figur"
-                | "wert"
-                | "werte"
-                | "dienst"
-                | "fenster"
-                | "bildschirm"
-                | "gruppe"
-                | "gruppen"
-                | "punkt"
-                | "punkte"
-        )
-    };
-    for i in (3..=word.len() - 3).rev() {
-        let (left, right) = word.split_at(i);
-        let a = lookup(left);
-        if a.is_none() && !filler(left) {
-            continue;
-        }
-        let b = lookup(right).or_else(|| right.strip_prefix('s').and_then(lookup));
-        if b.is_none() && !filler(right) {
-            continue;
-        }
-        if let Some(set) = a {
-            out.extend(set);
-        }
-        if let Some(set) = b {
-            out.extend(set);
-        }
-        break;
+    if word.len() >= 7 && word.is_ascii() {
+        split(&word, 1, out);
     }
 }
 
@@ -210,7 +309,16 @@ fn stop(word: &str) -> bool {
         ist kann man meinen mit nach oder sich sind so um und von vor wann warum was wenn welche wie
         wir wird zu zum zur roblox game games spiel spiele player players spieler service async
         after before into while because who they them again every an only still
-        werden wurde würde dass ihre seiner auf einem als bei weil auch immer können statt";
+        werden wurde würde dass ihre seiner auf einem als bei weil auch immer können statt
+        nicht kein keine keinen mehr nur noch dann aber hier dort beim vom ins am denn mal da
+        eigentlich jemand mein meine meiner meines mir mich dir dich du er sie uns unser unsere
+        dein deine sein seine seinem seinen ihr ihm ihn wo woran wieso weshalb wodurch wofür
+        wozu womit worauf ob bis seit über unter durch gegen ohne zwischen jeder jede jedes alle
+        alles etwas nichts viele sehr hat haben hatte war waren bin bist seid will willst möchte
+        muss müssen darf soll sollte sollten passiert funktioniert klappt schon gerade jetzt
+        not no did doesn don isn didn wasn aren won cannot t s its there then than have has had
+        will would could need want happen happens some any all more also just same me we us he
+        she him her if else were been being here";
     static SKIP: LazyLock<HashSet<&str>> = LazyLock::new(|| WORDS.split_whitespace().collect());
     SKIP.contains(word)
 }
@@ -373,6 +481,24 @@ impl Frequency<'_> {
     }
 }
 
+pub(crate) fn broad_concept(concept: &str) -> bool {
+    matches!(
+        concept,
+        "persistence"
+            | "remotes"
+            | "performance"
+            | "events"
+            | "input"
+            | "movement"
+            | "physics"
+            | "ui"
+            | "timing"
+            | "modules"
+            | "purchase"
+            | "replication"
+    )
+}
+
 fn score<'q>(entry: &Entry, query: &'q Query, related: &[String]) -> Match<'q> {
     let mut result = Match::default();
     if query.terms.is_empty() {
@@ -460,24 +586,9 @@ fn score<'q>(entry: &Entry, query: &'q Query, related: &[String]) -> Match<'q> {
         }
     }
     for (concept, weight) in matched {
-        let broad = matches!(
-            concept,
-            "persistence"
-                | "remotes"
-                | "performance"
-                | "events"
-                | "input"
-                | "movement"
-                | "physics"
-                | "ui"
-                | "timing"
-                | "modules"
-                | "purchase"
-                | "replication"
-        );
         result.evidence.push((
             Signal::Concept(concept),
-            if broad {
+            if broad_concept(concept) {
                 weight * 2 / 5
             } else {
                 weight * 4 / 5

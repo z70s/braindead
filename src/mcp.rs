@@ -10,7 +10,10 @@ use rmcp::{
 };
 use serde::{Deserialize, Serialize};
 
+// Each enum occurs at most once per tool. Inline it instead of sending
+// a separate definition and reference in each input schema.
 #[derive(Deserialize, Serialize, JsonSchema)]
+#[schemars(inline)]
 #[serde(rename_all = "lowercase")]
 enum Kind {
     Decision,
@@ -23,6 +26,7 @@ enum Kind {
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
+#[schemars(inline)]
 #[serde(rename_all = "lowercase")]
 enum Scope {
     Project,
@@ -35,10 +39,9 @@ enum Scope {
 struct Context {
     kind: Option<Kind>,
     query: Option<String>,
-    /// Request a compact project brief instead of the legacy memory list.
+    /// Return a compact brief instead of a memory list.
     #[schemars(range(min = 128, max = 16000))]
     budget: Option<usize>,
-    /// Restrict results to one memory scope.
     scope: Option<Scope>,
     #[schemars(range(min = 1, max = 50))]
     limit: Option<u32>,
@@ -49,7 +52,6 @@ struct Context {
 struct Search {
     kind: Option<Kind>,
     query: String,
-    /// Restrict results to one memory scope.
     scope: Option<Scope>,
     #[schemars(range(min = 1, max = 50))]
     limit: Option<u32>,
@@ -62,6 +64,7 @@ struct Get {
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
+#[schemars(inline)]
 #[serde(rename_all = "lowercase")]
 enum Vote {
     Helpful,
@@ -73,30 +76,29 @@ enum Vote {
 #[serde(deny_unknown_fields)]
 struct Feedback {
     id: String,
-    /// Add a vote based on a verified result, or clear both counters with reset.
+    /// Reset clears both counters.
     vote: Vote,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Link {
-    /// Source memory ID.
+    /// Source ID.
     id: String,
-    /// Target memory ID in the same scope as the source.
+    /// Target ID in the same scope.
     other: String,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Review {
-    /// Restrict the review to one memory scope.
     scope: Option<Scope>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Learn {
-    /// JSON object from a completed Renium test. Omit secrets and player data.
+    /// Omit secrets and player data.
     report: BTreeMap<String, serde_json::Value>,
 }
 
@@ -108,12 +110,11 @@ struct Save {
     #[schemars(length(min = 1, max = 8000))]
     text: String,
     kind: Kind,
-    /// Defaults to global (local across games) for knowledge, rule and fix without a path,
-    /// otherwise project (shared via Git). Use private for local notes about this game only.
+    /// Knowledge, rules and fixes without a path default to global. Others default to Git-shared project.
     scope: Option<Scope>,
     /// Up to 16 comma-separated tags.
     tags: Option<String>,
-    /// Relative project file to check for later changes. Omit for global scope.
+    /// Project-relative file to monitor. Omit for global scope.
     path: Option<String>,
 }
 
@@ -121,7 +122,7 @@ struct Save {
 #[serde(deny_unknown_fields)]
 struct Update {
     id: String,
-    /// Optional updated timestamp from get. A mismatch prevents the write.
+    /// Pass get.updated to reject stale writes.
     revision: Option<String>,
     #[schemars(length(min = 1, max = 140))]
     title: Option<String>,
@@ -130,7 +131,7 @@ struct Update {
     kind: Option<Kind>,
     /// Comma-separated replacement tags.
     tags: Option<String>,
-    /// Relative project file. Re-send after verifying changes, or send an empty string to unlink.
+    /// Project-relative file. Resend after verification or use "" to unlink.
     path: Option<String>,
 }
 
@@ -148,7 +149,7 @@ struct IndexRequest {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CodeRequest {
-    /// Limit linked notes to this scope. Ignored for dependency edges.
+    /// Filters linked notes only.
     scope: Option<Scope>,
     query: Option<String>,
     path: Option<String>,
@@ -162,9 +163,9 @@ struct Brief {
     kind: Option<Kind>,
     query: Option<String>,
     path: Option<String>,
-    /// Restrict memories. Code always comes from the current project.
+    /// Filters memories only.
     scope: Option<Scope>,
-    /// Estimated tokens, default 900. Compact JSON uses at most three bytes per unit.
+    /// Estimated tokens (3 bytes each). Default 900.
     #[schemars(range(min = 128, max = 16000))]
     budget: Option<usize>,
     #[schemars(range(min = 1, max = 50))]
@@ -193,7 +194,7 @@ struct Audit {
 #[serde(deny_unknown_fields)]
 struct SourceRequest {
     path: String,
-    /// First source line, starting at one.
+    /// First line (1-based).
     line: Option<usize>,
     limit: Option<usize>,
 }
@@ -201,7 +202,7 @@ struct SourceRequest {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Plan {
-    /// Optional additional changed file relative to the project root.
+    /// Additional project-relative changed file.
     changed: Option<String>,
     #[schemars(range(min = 1, max = 50))]
     limit: Option<usize>,
@@ -377,7 +378,7 @@ impl Memory {
         self.run("feedback", args).await
     }
 
-    /// Add a one-way link between two related memories in the same scope.
+    /// Add a one-way memory link.
     #[tool(annotations(
         read_only_hint = false,
         destructive_hint = false,
@@ -397,7 +398,7 @@ impl Memory {
         self.run("unlink", args).await
     }
 
-    /// Inspect memories that may need correction before relying on them.
+    /// Find conflicts, stale sources, duplicates and broken links.
     #[tool(annotations(read_only_hint = true))]
     async fn review(&self, args: Parameters<Review>) -> Result<CallToolResult, String> {
         self.run("review", args).await

@@ -27,7 +27,9 @@ With a query, each JSON result has a `score` and a short list of `match_reasons`
 
 Search ignores case. It keeps whole identifiers and splits words such as `ShopReceiptHandler` and `UIScale`. This lets `receipt` find the handler while avoiding accidental hits such as `shop` inside `workshop`. Common words are ignored when the query includes more specific terms. Ties in search favor recent edits.
 
-Try `CollectionService`, `collection service` or `Markierungen`. The concept dictionary recognizes known API phrases in queries and notes. A single recognized identifier stays intact in the query, so `ReserveServer` does not retrieve every note mentioning a server. German spelling variants such as `Tür` and `Tuer` resolve to the same concept. Common inflections and two-part compounds such as `Kollisionsgruppen` are expanded only when the parts are known. Use a tag for invented terms or longer compounds.
+Try `CollectionService`, `collection service` or `Markierungen`. The concept dictionary recognizes known API phrases in queries and notes. A single recognized identifier stays intact in the query, so `ReserveServer` does not retrieve every note mentioning a server. German spelling variants such as `Tür` and `Tuer` resolve to the same concept. Common verb forms such as `speichert` and `retried` resolve to known dictionary entries. Compounds such as `Spielerkollisionsgruppen` can have up to three recognized parts. Use a tag for invented terms or longer compounds.
+
+For longer queries, `brief` usually requires several matching words before it spends space on a note. A direct file link, a named API or a specific translated concept in the title or tags can be enough on its own. If an expected note is missing, try `search` and read its `match_reasons`. A playtest note in a brief appears under `tests`.
 
 ## How local associations work
 

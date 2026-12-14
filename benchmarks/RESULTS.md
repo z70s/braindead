@@ -1,4 +1,33 @@
-# Search results for Braindead 0.1.0 and 0.2.0
+# Search results
+
+## Unreleased retrieval build
+
+Compared with `d95af83`, the updated search ranked the expected note
+first on four of eight German queries in the published holdout, up from
+one. English paraphrases stayed at four of eight and exact API queries
+at eight of eight. Both builds passed all six negative controls there.
+
+| Set and command | Previous top 1 | Updated top 1 | Previous negatives with hits | Updated negatives with hits |
+| --- | ---: | ---: | ---: | ---: |
+| Development · `search` | 23/24 | 23/24 | 1/6 | 1/6 |
+| Published holdout · `search` | 13/24 | 16/24 | 0/6 | 0/6 |
+| Transfer · `search` | 18/20 | 19/20 | 4/6 | 4/6 |
+| Transfer · `brief` | 17/20 | 18/20 | 4/6 | 0/6 |
+
+Both commands surfaced the expected note on all 20 positive transfer
+queries in both builds, counting playtest notes under `tests`. On the
+six negative transfer probes, `search` still surfaced seven stray notes.
+Use `brief` for focused context and `search` for a wider set of candidates.
+
+The transfer set was written independently, then used to check and
+refine the filter. All three sets are small regression checks. The
+[runner instructions](README.md) cover the project-scoped search and
+the default-limit transfer check. Both Windows x64 debug builds report
+0.6.0. Their executable hashes are recorded in the candidate fields of
+the [previous](context/results-agent-only.json) and
+[updated](context/results-retrieval.json) context reports.
+
+## Braindead 0.1.0 and 0.2.0
 
 On the **blind holdout**, 0.2.0 placed the expected note first for **13 of
 24** queries, up from 12. It placed the expected note in the first three

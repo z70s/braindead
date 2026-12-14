@@ -784,6 +784,23 @@ fn source_reads_bounded_excerpts_of_indexed_files_only() {
 }
 
 #[test]
+fn nested_luau_tables_survive_a_cold_cli_index() {
+    let m = Machine::new();
+    let g = m.game("nested");
+    let table = format!("{}true{}", "{nested = ".repeat(32), "}".repeat(32));
+    g.write(
+        "src/shared/Rules.luau",
+        format!("local Rules = {{}}\nfunction Rules.quote()\n return {table}\nend\nreturn Rules"),
+    );
+    let index = g.run(&["index"]);
+    assert_eq!(index["files_with_diagnostics"], 0);
+    assert!(has(
+        &g.file("src/shared/Rules.luau")["symbols"],
+        json!({"name":"Rules.quote","line":2})
+    ));
+}
+
+#[test]
 fn broken_odd_and_hostile_inputs_do_not_break_the_index() {
     let m = Machine::new();
     let g = m.game("game");

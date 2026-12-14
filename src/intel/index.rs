@@ -421,7 +421,17 @@ pub fn build(root: &Path, cache_dir: &Path, rebuild: bool) -> Result<Index> {
             }
         }
     }
-    scan.walk(&root, &root, 0)?;
+    // Both full_moon and the AST visitor recurse. A nested Luau table can
+    // exhaust the Windows main stack in debug builds. Share one worker
+    // across the entire walk, including destruction of each parsed tree.
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("luau-index".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn_scoped(scope, || scan.walk(&root, &root, 0))?
+            .join()
+            .map_err(|_| anyhow::anyhow!("Luau indexing worker panicked"))?
+    })?;
     if scan.scanned >= MAX_ENTRIES || scan.files.len() >= MAX_FILES || scan.bytes >= MAX_INPUT {
         scan.warnings
             .push("Project scan limit reached; results may be incomplete".into());

@@ -228,3 +228,77 @@ fn context_follows_one_outgoing_link_without_expanding_search() {
     let context = ws.run(&["context", "--query", "orchard", "--scope", "private"]);
     assert_eq!(context["total"], 0);
 }
+
+#[test]
+fn german_verb_forms_and_nested_compounds_reach_the_same_api() {
+    let ws = Workspace::new();
+    let persistence = ws.add("DataStoreService", "Wrap UpdateAsync in pcall.", "project");
+    let teleport = ws.add("TeleportService", "Handle TeleportInitFailed.", "project");
+    let collision = ws.add("PhysicsService", "Register a CollisionGroup.", "project");
+    let respawn = ws.add("CharacterAdded", "Rebind after LoadCharacter.", "project");
+    ws.add("Spieler Menü", "Roblox Knöpfe.", "project");
+    for (query, expected) in [
+        ("Wann speichert der Server?", &persistence),
+        ("Speicherfehler", &persistence),
+        ("Warum teleportiert mich das Spiel nicht?", &teleport),
+        ("Spielerkollisionsgruppen", &collision),
+        ("Wiederbelebungen", &respawn),
+    ] {
+        let hits = ws.search(query);
+        assert_eq!(hits.len(), 1, "{query} {hits:?}");
+        assert_eq!(hits[0]["id"], *expected, "{query}");
+        assert!(hits[0]["match_reasons"].to_string().contains("concept"));
+    }
+}
+
+#[test]
+fn english_inflections_find_paraphrased_apis() {
+    let ws = Workspace::new();
+    let receipts = ws.add(
+        "MarketplaceService.ProcessReceipt",
+        "Return PurchaseGranted once.",
+        "project",
+    );
+    let profiler = ws.add("MicroProfiler", "Find frame spikes.", "project");
+    let retries = ws.add("Backoff", "Bounded retries.", "project");
+    let close = ws.add("BindToClose", "Flush sessions.", "project");
+    ws.add("PlayerAdded", "Load data on join.", "project");
+    for (query, expected) in [
+        ("Why is purchasing broken?", &receipts),
+        ("The game keeps lagging", &profiler),
+        ("retried", &retries),
+        ("players quitting", &close),
+    ] {
+        let hits = ws.search(query);
+        assert_eq!(hits.len(), 1, "{query} {hits:?}");
+        assert_eq!(hits[0]["id"], *expected, "{query}");
+    }
+    // A word that merely ends like a verb form must not borrow its concept.
+    assert!(ws.search("weld joint").is_empty());
+}
+
+#[test]
+fn ambiguous_german_forms_do_not_widen_matches() {
+    let ws = Workspace::new();
+    let shop = ws.add("Shop", "Sell swords in the storefront.", "project");
+    let preload = ws.add("ContentProvider", "Call PreloadAsync early.", "project");
+    let receipts = ws.add("ProcessReceipt", "Grant once per PurchaseId.", "project");
+    let hits = ws.search("Die Ladezeit ist zu lang");
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0]["id"], preload);
+    // "geladen" means loaded, not the shop noun "Laden".
+    assert!(
+        !ws.search("Daten werden geladen")
+            .iter()
+            .any(|h| h["id"] == shop)
+    );
+    for query in ["Doppelkäufe", "Kaufvorgang"] {
+        let hits = ws.search(query);
+        assert_eq!(
+            hits.first().map(|h| &h["id"]),
+            Some(&json!(receipts)),
+            "{query}"
+        );
+        assert!(!hits.iter().any(|h| h["id"] == shop), "{query} {hits:?}");
+    }
+}

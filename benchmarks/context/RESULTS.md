@@ -1,5 +1,45 @@
 # Task-level context cost
 
+## Retrieval build
+
+With local lookup, the updated `brief` used 554.4 tokens per solved task,
+down 6.9% from 595.7 in [the previous build](#agent-only-build) at
+`d95af83`. Both solved all ten tasks in 22 calls. Mean memory precision
+rose from 0.650 to 0.808, with recall at 1.000. The updated brief passed
+all three unrelated-query controls, up from one.
+
+| Policy | Workflow | Solved | Calls | Total tokens | Tokens per solved task |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Local lookup | 0.3.0 `context` | 10/10 | 26 | 7,608 | 760.8 |
+| Local lookup | Updated `brief` | 10/10 | 22 | 5,544 | 554.4 |
+| Excerpts first | 0.3.0 `context` control | 10/10 | 26 | 7,573 | 757.3 |
+| Excerpts first | Updated `brief` | 10/10 | 34 | 7,160 | 716.0 |
+
+The [per-call counts](results-retrieval.json) cover command inputs and
+outputs, retries, source excerpts and local reads. Every run retrieved
+all 32 required facts. Nine tasks in each run still needed local lookup.
+The 0.3.0 control surfaced 19 memories across the three unrelated queries
+and passed one. The updated brief surfaced none on those queries.
+
+These are single runs on the synthetic `context-1` game with a 900-unit
+budget and `cl100k_base`. Each policy has a fresh control because the
+generated memory IDs vary in token length. The candidate is an unreleased
+Windows x64 debug build. Model reasoning, prompts and MCP overhead are
+excluded. [Reproduce the two policies](#reproduce).
+
+### MCP catalog cost
+
+Separately, a `tools/list` response for all 24 tools went from 14,670 to
+13,074 bytes, or 3,465 to 3,032 `cl100k_base` tokens. This saving applies
+when the client loads the catalog. A tool call still returns both text
+and structured content, and the host decides what reaches the model.
+
+To repeat the measurement, start each build with `braindead mcp` over
+stdio, initialize with protocol version `2025-11-25` and send
+`notifications/initialized`. Request `tools/list` with ID 2 and empty
+parameters. Count the complete UTF-8 response including the JSON-RPC
+envelope and final line feed, without parsing and reformatting it.
+
 ## Agent-only build
 
 The unreleased Windows x64 debug build solved all ten scripted retrieval
@@ -113,7 +153,7 @@ brief showed four memories on the controls and the baseline showed 19.
 ## Reproduce
 
 Set `OLD` to the 0.3.0 executable and `NEW` to the development build under
-test. The first two commands reproduce the agent-only and 0.6.0 policies. The third is the
+test. The first two commands reproduce both lookup policies. The third is the
 earlier 600-unit experiment. The optional tokenizer needs `tiktoken` and
 may download its encoding on first use.
 

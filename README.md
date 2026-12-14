@@ -4,7 +4,7 @@
 
 Braindead connects saved decisions to Luau source, follows dependencies across your game and selects regression checks for the files you change.
 
-On [10 scripted retrieval tasks](#token-cost), the current source build's `brief` CLI workflow used **21% fewer tokens per solved task** than `context` in 0.3.0, including follow-up calls. Fetching extra source excerpts first cut that saving to 1%.
+On [10 scripted retrieval tasks](#token-cost), the unreleased `brief` CLI workflow used **27% fewer tokens per solved task** than `context` in 0.3.0, including follow-up calls. Fetching extra source excerpts first cut that saving to 5%.
 
 [Download 0.6.0](https://github.com/z70s/braindead/releases/tag/v0.6.0) · [Agent guide](docs/agents.md) · [Try Parcel Shop](#try-parcel-shop)
 
@@ -115,12 +115,12 @@ Both workflows solved all 10 synthetic Roblox retrieval tasks with the same loca
 
 | Workflow | Calls | Tokens per solved task |
 | --- | ---: | ---: |
-| 0.3.0 release · `context` | 26 | 757.5 |
-| Current source build (unreleased) · `brief` | 22 | 595.7 |
+| 0.3.0 release · `context` | 26 | 760.8 |
+| Current source build (unreleased) · `brief` | 22 | 554.4 |
 
-When `brief` fetched up to three source excerpts before local search, it took 34 calls and 749.6 tokens per solved task versus 26 calls and 757.3 for that run's control. Both workflows passed only 1 of 3 unrelated-query checks. Verify weak matches against source.
+When the agent requested up to three source excerpts before local search, it took 34 calls and 716.0 tokens per solved task versus 26 calls and 757.3 for that run's control. On three unrelated queries, `brief` returned no memories in all three cases. The control passed one.
 
-This [benchmark](benchmarks/context/RESULTS.md#agent-only-build) covers one small game. It excludes model reasoning, shared prompts and MCP overhead. [Repeat the comparison](benchmarks/context/RESULTS.md#reproduce).
+This [benchmark](benchmarks/context/RESULTS.md#retrieval-build) covers one small game. It excludes model reasoning, shared prompts and MCP overhead. [Repeat the comparison](benchmarks/context/RESULTS.md#reproduce).
 
 ## What your agent remembers
 

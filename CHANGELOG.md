@@ -14,6 +14,12 @@
   Briefs flag omitted playtest notes when runtime observations fill the budget.
 - Order memories by time even when imported revisions use different UTC
   offsets or fractional seconds. Original revision strings are preserved.
+- Filter incidental matches from multiword briefs. Search recognizes more
+  German compounds, English inflections and Roblox terms in both languages.
+- Reduce the MCP tool catalog by inlining single-use schema definitions.
+  Tool calls still return both text and structured results.
+- Give Luau parsing more stack space so deeply nested tables that crashed
+  the Windows debug build can be indexed.
 
 ## 0.6.0
 
