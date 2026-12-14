@@ -6,7 +6,7 @@
 // pass (default), fail, abort (no report, exit 3), unconfirmed (exit 0 but no
 // `until`) or mismatch (exit 0, ok and `until.ok` true, but `until.condition`
 // names a different check than the one that was asked for). The modes busy,
-// bridge, bridge_start, generic_timeout and stop_timeout print no report and
+// bridge, bridge_start, start_timeout, generic_timeout and stop_timeout print no report and
 // write a Renium-shaped JSON error document to stderr, exit 1, the way
 // `rbx --output-mode json test` reports play-start and other failures.
 // BRAINDEAD_STUB_TOUCH names a file it appends to during the run.
@@ -77,6 +77,12 @@ fn main() {
         "bridge_start" => error(&format!(
             r#"Timed out waiting for the play session to start; last status: {{"error":"Bridge response timed out awaiting startStopPlay on port 8781 after 1.1s"}}, connected bridges: [{{"pid":28056,"placeName":"{RAW}.rbxlx"}}]"#
         )),
+        "start_timeout" => {
+            eprintln!("[warning] {RAW} project files changed");
+            error(&format!(
+                r#"Timed out waiting for the play session to start; last status: {{"action":"status","engineRunning":true,"launchNonce":"{RAW}"}}"#
+            ))
+        }
         "generic_timeout" => error(&format!(
             "Bridge response timed out awaiting executeLuau on port 8781 after 2.0s {RAW}"
         )),

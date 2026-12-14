@@ -571,6 +571,7 @@ fn known_play_start_failures_are_named_without_raw_output_or_retries() {
         ("busy", Some("play_start_previous_in_progress")),
         ("bridge", Some("play_bridge_timeout")),
         ("bridge_start", Some("play_bridge_timeout")),
+        ("start_timeout", Some("play_start_timeout")),
         // Generic timeouts and stop failures stay unnamed.
         ("generic_timeout", None),
         ("stop_timeout", None),

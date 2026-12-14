@@ -13,8 +13,9 @@
 - When a query identifies a method, `brief` skips symbols that matched
   only its module name. For equally ranked connections it prefers links
   between matched files, reducing repeated import details.
-- Failed `regress --run` reports can now identify a Renium bridge timeout
-  or a previous Play session still in progress. [Reason codes](docs/regression.md#play-session-failures).
+- Failed `regress --run` reports distinguish bridge timeouts, unconfirmed
+  Play starts and previous sessions still in progress.
+  [Reason codes](docs/regression.md#play-session-failures).
 - Build the MCP tool catalog once per server and omit repeated default
   schema declarations. Both text and structured results remain available.
 

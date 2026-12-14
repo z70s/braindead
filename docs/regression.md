@@ -92,13 +92,16 @@ trace cannot establish a passing regression.
 
 ### Play session failures
 
-On a nonzero exit, `regress --run` recognizes two Renium 0.6.x error messages
+On a nonzero exit, `regress --run` recognizes these Renium 0.6.x errors
 and adds a reason code to the failed check.
 
 - `play_bridge_timeout` means the bridge timed out waiting for a
   `startStopPlay` response. Check whether Studio entered or left Play.
 - `play_start_previous_in_progress` means Studio refused to start because
   it still considers an earlier session active.
+- `play_start_timeout` means Studio returned a status but Renium could
+  not confirm the start of Play before its deadline. This can happen
+  while the engine is already running.
 
 Check the bridge, wait for the intended Studio session to return to edit
 mode and verify the revision and plan again before retrying. Braindead

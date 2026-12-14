@@ -11,7 +11,7 @@
 //! planned digest. Each test result and the run summary are stored as private
 //! `playtest` memories with a structured first line, `braindead-regression 1`.
 //! No votes are cast and no raw Renium output is kept: stderr is read only to
-//! map two known Renium play-start failures onto fixed reason codes (see
+//! map known Renium play-start failures onto fixed reason codes (see
 //! [`play_start_diagnostic`]), then dropped.
 use crate::{
     Args,
@@ -227,18 +227,19 @@ fn bounded(pipe: impl Read) -> Report {
 // top-level `error` string, never anywhere in the output.
 const START_NOT_STARTED: &str = "Studio did not start the play session after ";
 const PREVIOUS_IN_PROGRESS: &str = " attempts: Studio refused the start: Failed to start the test because a previous one is still in progress.";
-const START_TIMED_OUT: &str =
-    "Timed out waiting for the play session to start; last status: {\"error\":\"";
+const START_TIMED_OUT: &str = "Timed out waiting for the play session to start; last status: ";
 const BRIDGE_START_STOP: &str = "Bridge response timed out awaiting startStopPlay on port ";
 
 /// Maps a Renium JSON error document (`{"error":"...","ok":false}`) onto a
-/// fixed reason code when it is one of the two known play-start failures:
+/// fixed reason code when it is one of the known play-start failures:
 ///
 /// * `play_start_previous_in_progress`: Studio refused to start Play because
 ///   it still considered an earlier play session in progress.
 /// * `play_bridge_timeout`: the Studio bridge did not answer the
 ///   `startStopPlay` request, either as the whole error or as the last status
 ///   of a play session that never started.
+/// * `play_start_timeout`: Renium received a Studio status but did not
+///   confirm the transition to Play before its start deadline.
 ///
 /// Everything else, other bridge timeouts, `until` timeouts and failures while
 /// stopping Play included, gets no code. Only the returned constant is ever
@@ -257,15 +258,28 @@ fn play_start_diagnostic(doc: &Value) -> Option<&'static str> {
             && rest[attempts.len()..].starts_with(PREVIOUS_IN_PROGRESS))
         .then_some("play_start_previous_in_progress");
     }
-    let status = error.strip_prefix(START_TIMED_OUT).unwrap_or(error);
-    status
+    let message = if let Some(status) = error.strip_prefix(START_TIMED_OUT) {
+        if status.starts_with("{\"action\":\"status\"") {
+            return Some("play_start_timeout");
+        }
+        status.strip_prefix("{\"error\":\"")?
+    } else {
+        error
+    };
+    message
         .starts_with(BRIDGE_START_STOP)
         .then_some("play_bridge_timeout")
 }
 
-/// Reads stderr as one Renium JSON error document; anything else yields nothing.
+/// Renium can prefix its JSON error with a bracketed project notice.
+/// Discard that line only. Never search arbitrary logs for error fragments.
 fn stderr_diagnostic(stderr: &[u8]) -> Option<&'static str> {
-    serde_json::from_slice::<Value>(stderr)
+    let text = std::str::from_utf8(stderr).ok()?;
+    let json = match text.split_once('\n') {
+        Some((notice, rest)) if notice.starts_with('[') && notice.contains("] ") => rest,
+        _ => text,
+    };
+    serde_json::from_str::<Value>(json)
         .ok()
         .and_then(|doc| play_start_diagnostic(&doc))
 }
@@ -779,6 +793,11 @@ mod tests {
 
     #[test]
     fn known_play_start_failures_get_fixed_codes() {
+        let prefixed = format!("[warning] project files changed\r\n{BRIDGE}\r\n");
+        assert_eq!(
+            stderr_diagnostic(prefixed.as_bytes()),
+            Some("play_bridge_timeout")
+        );
         assert_eq!(diag(BUSY), Some("play_start_previous_in_progress"));
         assert_eq!(diag(BRIDGE), Some("play_bridge_timeout"));
         assert_eq!(diag(BRIDGE_START), Some("play_bridge_timeout"));
