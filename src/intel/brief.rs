@@ -110,7 +110,7 @@ impl Pack {
         self.body["partial"] = json!(self.partial);
         if self.partial {
             let hints = if hints.is_empty() {
-                vec!["get --id ID".to_owned()]
+                vec!["increase budget or limit".to_owned()]
             } else {
                 hints
             };
@@ -456,6 +456,13 @@ pub fn run(
     with_observations(store, idx, edges, args, budget, &[])
 }
 
+/// Runtime observations are private playtest evidence, even when supplied
+/// separately from the memory search.
+pub(super) fn include_observations(args: &Args) -> bool {
+    matches!(args.scope.as_deref(), None | Some("private"))
+        && matches!(args.kind.as_deref(), None | Some("playtest"))
+}
+
 pub(super) fn with_observations(
     store: &Store,
     idx: &Index,
@@ -481,6 +488,9 @@ fn compose(
     if let Some(limit) = args.limit {
         ensure!((1..=50).contains(&limit), "Use a limit between 1 and 50");
     }
+    if let Some(kind) = args.kind.as_deref() {
+        ensure!(crate::store::KINDS.contains(&kind), "Unknown memory kind");
+    }
     let caps = Caps::new(args.limit);
     let path = args.path.as_ref().map(|p| p.replace('\\', "/"));
     let path = path.as_deref();
@@ -505,6 +515,7 @@ fn compose(
     let recall_args = Args {
         query: Some(seed.to_owned()),
         scope: args.scope.clone(),
+        kind: args.kind.clone(),
         limit: Some(if focused { 16 } else { 8 }),
         ..Default::default()
     };
@@ -514,6 +525,7 @@ fn compose(
         .context("No recall results")?
         .iter()
         .filter(|m| args.scope.as_deref().is_none_or(|s| m["scope"] == s))
+        .filter(|m| args.kind.as_deref().is_none_or(|k| m["kind"] == k))
         .collect();
     let (playtests, advice): (Vec<&Value>, Vec<&Value>) =
         notes.iter().copied().partition(|m| m["kind"] == "playtest");
@@ -626,7 +638,11 @@ fn compose(
     partial |= warnings.len() > caps.warnings;
 
     // Failed runs first: they are what a task must fix.
-    let mut runs: Vec<_> = observations.iter().collect();
+    let mut runs: Vec<_> = if include_observations(args) {
+        observations.iter().collect()
+    } else {
+        Vec::new()
+    };
     runs.sort_by_key(|o| {
         !matches!(
             o.status.to_ascii_lowercase().as_str(),
@@ -717,11 +733,22 @@ fn compose(
             }
         }
     }
+    let scope = args
+        .scope
+        .as_deref()
+        .map_or_else(String::new, |s| format!(" --scope {s}"));
     if focused && (more_advice || more_tests) {
-        hints.push(format!("search --query \"{}\"", clip(seed, 60)));
+        let kind = args
+            .kind
+            .as_deref()
+            .map_or_else(String::new, |k| format!(" --kind {k}"));
+        hints.push(format!(
+            "search --query \"{}\"{scope}{kind}",
+            clip(seed, 60)
+        ));
     }
     if focused && strong.len() > room {
-        hints.push(format!("code --query \"{}\"", clip(seed, 60)));
+        hints.push(format!("code --query \"{}\"{scope}", clip(seed, 60)));
     }
     pack.finish(hints)
 }
@@ -903,6 +930,89 @@ mod tests {
         assert_eq!(result["warnings"], json!(["1 note could not be read"]));
         assert!(!result.to_string().contains("Hidden"));
         check_bytes(&result, 900);
+    }
+
+    #[test]
+    fn kind_is_applied_before_recall_and_before_following_links() {
+        for (command, query) in [("context", ""), ("search", "checkout")] {
+            let args = Args {
+                kind: Some("fix".into()),
+                scope: Some("project".into()),
+                limit: Some(1),
+                ..ask(query)
+            };
+            let result = compose(&empty(), &[], &args, 900, &[], |actual, input| {
+                assert_eq!(actual, command);
+                assert_eq!(input.kind.as_deref(), Some("fix"));
+                assert_eq!(input.scope.as_deref(), Some("project"));
+                Ok(json!({"results":[
+                    {"id":"p-1","kind":"decision","scope":"project","score":610,"text":"Other kind"},
+                    {"id":"l-2","kind":"fix","scope":"private","score":600,"text":"Other scope"},
+                    {"id":"p-3","kind":"fix","scope":"project","score":400,"text":"First fix","links":["p-1"]},
+                    {"id":"p-4","kind":"fix","scope":"project","score":360,"text":"Second fix"},
+                    {"id":"p-5","kind":"playtest","scope":"project","score":500,"text":"A test"}
+                ]}))
+            }).unwrap();
+            assert_eq!(ids(&result["memories"]), ["p-3"]);
+            assert_eq!(result["tests"], json!([]));
+            if command == "search" {
+                assert_eq!(
+                    result["next"],
+                    json!(["search --query \"checkout\" --scope project --kind fix"])
+                );
+            }
+            check_bytes(&result, 900);
+        }
+    }
+
+    #[test]
+    fn private_observations_obey_scope_kind_and_budget() {
+        let observations = [Observation {
+            reference: "runtime:run-1",
+            status: "failed",
+            summary: "Private trace",
+        }];
+        for (scope, kind, visible) in [
+            (None, None, true),
+            (None, Some("playtest"), true),
+            (Some("private"), None, true),
+            (Some("private"), Some("playtest"), true),
+            (Some("private"), Some("fix"), false),
+            (None, Some("decision"), false),
+            (Some("project"), Some("playtest"), false),
+            (Some("global"), Some("playtest"), false),
+            (Some("project"), None, false),
+        ] {
+            let args = Args {
+                kind: kind.map(str::to_owned),
+                scope: scope.map(str::to_owned),
+                ..Default::default()
+            };
+            for budget in [128, 900] {
+                let result = compose(&empty(), &[], &args, budget, &observations, |_, _| {
+                    Ok(json!({"results":[
+                        {"id":"p-test","kind":"playtest","scope":"project","text":"Shared result"},
+                        {"id":"l-test","kind":"playtest","scope":"private","text":"Local result"}
+                    ]}))
+                })
+                .unwrap();
+                check_bytes(&result, budget);
+                assert_eq!(
+                    result.to_string().contains("Private trace"),
+                    visible,
+                    "{scope:?} {kind:?}"
+                );
+                if budget == 900 && scope == Some("project") {
+                    assert_eq!(ids(&result["tests"]), ["p-test"]);
+                }
+                if budget == 900 && scope == Some("private") && kind == Some("playtest") {
+                    assert_eq!(ids(&result["tests"]), ["l-test"]);
+                }
+                if !visible && scope != Some("project") {
+                    assert_eq!(result["tests"], json!([]));
+                }
+            }
+        }
     }
 
     #[test]

@@ -70,6 +70,7 @@ pub fn run() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(err) => {
+            reply["code"] = json!(crate::error_code(&err));
             reply["error"] = Value::String(format!("{err:#}"));
             ExitCode::FAILURE
         }

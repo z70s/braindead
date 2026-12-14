@@ -33,6 +33,7 @@ enum Scope {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Context {
+    kind: Option<Kind>,
     query: Option<String>,
     /// Request a compact project brief instead of the legacy memory list.
     #[schemars(range(min = 128, max = 16000))]
@@ -46,6 +47,7 @@ struct Context {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Search {
+    kind: Option<Kind>,
     query: String,
     /// Restrict results to one memory scope.
     scope: Option<Scope>,
@@ -119,6 +121,8 @@ struct Save {
 #[serde(deny_unknown_fields)]
 struct Update {
     id: String,
+    /// Optional updated timestamp from get. A mismatch prevents the write.
+    revision: Option<String>,
     #[schemars(length(min = 1, max = 140))]
     title: Option<String>,
     #[schemars(length(min = 1, max = 8000))]
@@ -155,6 +159,7 @@ struct CodeRequest {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Brief {
+    kind: Option<Kind>,
     query: Option<String>,
     path: Option<String>,
     /// Restrict memories. Code always comes from the current project.
@@ -193,6 +198,51 @@ struct SourceRequest {
     limit: Option<usize>,
 }
 
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Plan {
+    /// Optional additional changed file relative to the project root.
+    changed: Option<String>,
+    #[schemars(range(min = 1, max = 50))]
+    limit: Option<usize>,
+    offset: Option<usize>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Browse {
+    kind: Option<Kind>,
+    scope: Option<Scope>,
+    #[schemars(range(min = 1, max = 50))]
+    limit: Option<usize>,
+    offset: Option<usize>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Architecture {
+    query: Option<String>,
+    path: Option<String>,
+    #[schemars(range(min = 1, max = 50))]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Inspect {
+    id: Option<String>,
+    query: Option<String>,
+    scope: Option<Scope>,
+    kind: Option<Kind>,
+    /// changed, unchanged, unavailable or unlinked
+    status: Option<String>,
+    /// helpful, unhelpful, unrated or mixed
+    vote: Option<String>,
+    #[schemars(range(min = 1, max = 50))]
+    limit: Option<usize>,
+    offset: Option<usize>,
+}
+
 impl Memory {
     async fn run(
         &self,
@@ -210,19 +260,45 @@ impl Memory {
             .map_err(|e| e.to_string())?;
         match result {
             Ok(value) => Ok(CallToolResult::structured(value)),
-            Err(err) if err.is::<crate::store::MissingMemory>() => {
-                Ok(CallToolResult::structured_error(serde_json::json!({
-                    "code": "not_found",
-                    "message": err.to_string()
-                })))
-            }
-            Err(err) => Err(format!("{err:#}")),
+            Err(err) => Ok(CallToolResult::structured_error(serde_json::json!({
+                "code":crate::error_code(&err),"message":format!("{err:#}")
+            }))),
         }
     }
 }
 
 #[tool_router]
 impl Memory {
+    /// Explore a project-only dependency neighborhood with impact and uncertainty.
+    #[tool(annotations(read_only_hint = true))]
+    async fn architecture(&self, args: Parameters<Architecture>) -> Result<CallToolResult, String> {
+        self.run("architecture", args).await
+    }
+
+    /// Filter compact memory metadata or inspect links into and out of an ID.
+    #[tool(annotations(read_only_hint = true))]
+    async fn inspect(&self, args: Parameters<Inspect>) -> Result<CallToolResult, String> {
+        self.run("inspect", args).await
+    }
+
+    /// Page through recent memories within a scope or kind.
+    #[tool(annotations(read_only_hint = true))]
+    async fn list(&self, args: Parameters<Browse>) -> Result<CallToolResult, String> {
+        self.run("list", args).await
+    }
+
+    /// Plan tests for changes. Never executes code or starts Studio.
+    #[tool(annotations(read_only_hint = true))]
+    async fn plan(&self, args: Parameters<Plan>) -> Result<CallToolResult, String> {
+        self.run("plan", args).await
+    }
+
+    /// Inspect private regression evidence from this game.
+    #[tool(annotations(read_only_hint = true))]
+    async fn results(&self, args: Parameters<Audit>) -> Result<CallToolResult, String> {
+        self.run("results", args).await
+    }
+
     /// Start a game task with budgeted code, APIs, notes, errors and tests.
     #[tool(annotations(read_only_hint = true))]
     async fn brief(&self, args: Parameters<Brief>) -> Result<CallToolResult, String> {

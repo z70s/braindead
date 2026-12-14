@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "braindead",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Remember decisions, fixes and playtests across Roblox development sessions.",
   "executable": {
     "windows": ["braindead.exe", "plugin"],
@@ -18,7 +18,8 @@
         {"name": "path", "type": "string", "description": "Focus on one indexed path."},
         {"name": "scope", "type": "string", "description": "Restrict memories to project, private or global."},
         {"name": "budget", "type": "integer", "description": "Estimated tokens from 128 to 16000. Default 900."},
-        {"name": "limit", "type": "integer", "description": "Maximum items per category."}
+        {"name": "limit", "type": "integer", "description": "Maximum items per category."},
+        {"name": "kind", "type": "string", "description": "Restrict the kind of memory."}
       ]
     },
     "impact": {
@@ -79,14 +80,18 @@
       "arguments": [
         {"name": "query", "type": "string", "description": "Current task, feature or Roblox instance."},
         {"name": "budget", "type": "integer", "description": "Request a compact project brief with this estimated token budget."},
-        {"name": "limit", "type": "integer", "description": "Maximum entries."}
+        {"name": "limit", "type": "integer", "description": "Maximum entries."},
+        {"name": "kind", "type": "string", "description": "Restrict the kind of memory."},
+        {"name": "scope", "type": "string", "description": "Restrict to global, project or private."}
       ]
     },
     "search": {
       "description": "Find memories by topic.",
       "arguments": [
         {"name": "query", "type": "string", "required": true, "description": "Keywords to match."},
-        {"name": "limit", "type": "integer", "description": "Maximum entries."}
+        {"name": "limit", "type": "integer", "description": "Maximum entries."},
+        {"name": "kind", "type": "string", "description": "Restrict the kind of memory."},
+        {"name": "scope", "type": "string", "description": "Restrict to global, project or private."}
       ]
     },
     "get": {
@@ -114,13 +119,17 @@
         {"name": "text", "type": "string", "description": "Replacement text."},
         {"name": "kind", "type": "string", "description": "decision, fix, playtest, handoff, task, rule or knowledge."},
         {"name": "tags", "type": "string", "description": "Replacement comma-separated topics."},
-        {"name": "path", "type": "string", "description": "Project-relative file to monitor after verification."}
+        {"name": "path", "type": "string", "description": "Project-relative file to monitor after verification."},
+        {"name": "revision", "type": "string", "description": "Only write if the updated timestamp still matches."}
       ]
     },
     "list": {
       "description": "Browse recent memories.",
       "arguments": [
-        {"name": "limit", "type": "integer", "description": "Maximum entries."}
+        {"name": "limit", "type": "integer", "description": "Maximum entries."},
+        {"name": "kind", "type": "string", "description": "Restrict the kind of memory."},
+        {"name": "scope", "type": "string", "description": "Restrict to global, project or private."},
+        {"name": "offset", "type": "integer", "description": "Skip this many results."}
       ]
     },
     "feedback": {
@@ -156,6 +165,43 @@
         {"name": "query", "type": "string", "description": "Filter by name, side, kind or run."},
         {"name": "limit", "type": "integer", "description": "Up to 500. Use zero for counts."},
         {"name": "offset", "type": "integer", "description": "Zero-based result offset."}
+      ]
+    },
+    "plan": {
+      "description": "Select regression tests from indexed game changes without running them.",
+      "arguments": [
+        {"name": "changed", "type": "string", "description": "Additional relative changed path."},
+        {"name": "limit", "type": "integer", "description": "Maximum items per list, 1 to 50. Default 8."},
+        {"name": "offset", "type": "integer", "description": "Skip items in each list."}
+      ]
+    },
+    "results": {
+      "description": "Read private regression evidence without starting Studio.",
+      "arguments": [
+        {"name": "query", "type": "string", "description": "Filter regression evidence."},
+        {"name": "limit", "type": "integer", "description": "Page size from 1 to 100."},
+        {"name": "offset", "type": "integer", "description": "Zero-based result offset."}
+      ]
+    },
+    "architecture": {
+      "description": "Show a small project-only dependency graph and impact.",
+      "arguments": [
+        {"name": "query", "type": "string", "description": "Match an indexed file or API."},
+        {"name": "path", "type": "string", "description": "Explore one indexed file."},
+        {"name": "limit", "type": "integer", "description": "Max results, 1 to 50."}
+      ]
+    },
+    "inspect": {
+      "description": "Filter memory metadata or inspect incoming and outgoing links.",
+      "arguments": [
+        {"name": "id", "type": "string", "description": "Focus on one memory and its links."},
+        {"name": "query", "type": "string", "description": "Find a phrase or #tag."},
+        {"name": "scope", "type": "string", "description": "Restrict to global, project or private."},
+        {"name": "kind", "type": "string", "description": "Restrict the kind of memory."},
+        {"name": "status", "type": "string", "description": "changed, unchanged, unavailable or unlinked."},
+        {"name": "vote", "type": "string", "description": "helpful, unhelpful, unrated or mixed."},
+        {"name": "limit", "type": "integer", "description": "Max results, 1 to 50."},
+        {"name": "offset", "type": "integer", "description": "Skip this many results."}
       ]
     },
     "doctor": {

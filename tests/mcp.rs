@@ -58,6 +58,13 @@ fn agent_round_trip(modern: bool) {
 
 type Call<'a> = dyn FnMut(&str, Value) -> Value + 'a;
 
+fn content(call: &mut Call<'_>, name: &str, args: Value) -> Value {
+    let reply = call(name, args);
+    assert_eq!(reply["isError"], false, "{name}: {reply}");
+    assert!(reply["structuredContent"].is_object(), "{name}: {reply}");
+    reply["structuredContent"].clone()
+}
+
 fn command(game: &Path, home: &Path, name: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_braindead"));
     cmd.env("BRAINDEAD_HOME", home)
@@ -137,9 +144,30 @@ fn run_server(game: &Path, home: &Path, modern: bool, test: impl FnOnce(&mut Cal
     let list = request("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
     let expected = [
-        "context", "search", "save", "update", "get", "link", "unlink", "feedback", "review",
-        "learn", "index", "code", "graph", "source", "impact", "audit", "brief", "trace",
+        "context",
+        "search",
+        "save",
+        "update",
+        "get",
+        "link",
+        "unlink",
+        "feedback",
+        "review",
+        "learn",
+        "index",
+        "code",
+        "graph",
+        "source",
+        "impact",
+        "audit",
+        "brief",
+        "trace",
         "timeline",
+        "plan",
+        "results",
+        "list",
+        "inspect",
+        "architecture",
     ];
     assert_eq!(tools.len(), expected.len());
     for name in expected {
@@ -259,6 +287,169 @@ fn inspect_luau_and_fetch_only_the_requested_evidence() {
             call("source", json!({"path":"../other.luau"}))["isError"],
             true
         );
+
+        let mut save = |scope: &str, title: &str| {
+            content(call, "save", json!({
+                "scope":scope,"kind":"decision","title":title,"text":"Hidden note body","path":"Prices.luau"
+            }))["id"].clone()
+        };
+        let shared = save("project", "Server owns prices");
+        let secret = save("private", "Personal price experiment");
+        let architecture = content(
+            call,
+            "architecture",
+            json!({"path":"Prices.luau","limit":2}),
+        );
+        assert_eq!(architecture["scope"], "project");
+        assert_eq!(architecture["nodes"][0]["path"], "Prices.luau");
+        assert_eq!(
+            architecture["nodes"][0]["memories"],
+            json!([{"id":shared,"title":"Server owns prices"}])
+        );
+        assert_eq!(architecture["impact"][0]["path"], "Store.server.luau");
+        let encoded = architecture.to_string();
+        assert!(!encoded.contains(secret.as_str().unwrap()));
+        assert!(!encoded.contains("Personal price experiment"));
+        assert!(!encoded.contains("Hidden note body"));
+    });
+}
+
+#[test]
+fn agent_can_filter_metadata_follow_incoming_links_and_page_scoped_notes() {
+    let game = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(game.path().join("Prices.luau"), "return 10").unwrap();
+    with_server(game.path(), home.path(), false, |call| {
+        let mut save = |scope: &str, kind: &str, title: &str| {
+            content(
+                call,
+                "save",
+                json!({
+                    "scope":scope,"kind":kind,"title":title,"text":"Recalculate on checkout.",
+                    "path":"Prices.luau","tags":"Shop,prices"
+                }),
+            )["id"]
+                .clone()
+        };
+        let target = save("project", "fix", "Round only the discount");
+        let other = save("project", "fix", "Reject fractional quantities");
+        let source = save("project", "decision", "Server owns prices");
+        let secret = save("private", "fix", "Personal price experiment");
+        content(call, "link", json!({"id":source,"other":target}));
+        content(call, "feedback", json!({"id":target,"vote":"helpful"}));
+        content(call, "feedback", json!({"id":secret,"vote":"helpful"}));
+
+        let hits = content(
+            call,
+            "inspect",
+            json!({
+                "scope":"project","kind":"fix","query":"#SHOP checkout","status":"unchanged","vote":"helpful"
+            }),
+        );
+        assert_eq!(hits["total"], 1, "{hits}");
+        let summary = &hits["entries"][0];
+        assert_eq!(summary["id"], target);
+        assert_eq!(summary["links_in"], 1);
+        assert!(summary.get("text").is_none());
+        let links = content(call, "inspect", json!({"id":target,"scope":"project"}));
+        assert_eq!(links["focus"]["revision"], summary["revision"]);
+        assert_eq!(links["incoming_total"], 1);
+        assert_eq!(links["incoming"][0]["id"], source);
+        assert_eq!(links["outgoing"], json!([]));
+        assert!(!links.to_string().contains(secret.as_str().unwrap()));
+        assert!(!links.to_string().contains("Recalculate on checkout"));
+        for params in [
+            json!({"id":target,"scope":"private"}),
+            json!({"id":secret,"scope":"project"}),
+            json!({"id":secret,"scope":"global"}),
+        ] {
+            let denied = call("inspect", params);
+            assert_eq!(denied["isError"], true, "{denied}");
+            assert_eq!(denied["structuredContent"]["code"], "request_failed");
+            assert!(denied["structuredContent"].get("focus").is_none());
+            assert!(!denied.to_string().contains("Personal price experiment"));
+        }
+
+        let mut seen = Vec::new();
+        for offset in 0..2 {
+            let page = content(
+                call,
+                "list",
+                json!({"scope":"project","kind":"fix","limit":1,"offset":offset}),
+            );
+            assert_eq!(page["total"], 2, "{page}");
+            assert_eq!(page["results"].as_array().unwrap().len(), 1);
+            seen.push(page["results"][0]["id"].clone());
+        }
+        assert!(seen.contains(&target) && seen.contains(&other));
+        for tool in ["context", "brief"] {
+            let brief = content(
+                call,
+                tool,
+                json!({"kind":"decision","scope":"project","budget":400}),
+            );
+            assert_eq!(brief["memories"].as_array().unwrap().len(), 1, "{brief}");
+            assert_eq!(brief["memories"][0]["id"], source);
+            assert_eq!(brief["tests"], json!([]));
+            assert!(serde_json::to_vec(&brief).unwrap().len() <= 1200);
+        }
+    });
+}
+
+#[test]
+fn mcp_rejects_an_outdated_revision_after_a_cli_edit_and_can_retry() {
+    let game = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    with_server(game.path(), home.path(), true, |call| {
+        let note = content(
+            call,
+            "save",
+            json!({
+                "kind":"decision","title":"Starting wallet","text":"Start at 50 coins."
+            }),
+        );
+        let id = note["id"].as_str().unwrap();
+        let before = content(call, "inspect", json!({"id":id}));
+        let revision = before["focus"]["revision"].as_str().unwrap();
+        let edited = command(game.path(), home.path(), "update")
+            .args([
+                "--json",
+                "--id",
+                id,
+                "--revision",
+                revision,
+                "--text",
+                "Start at 100 coins.",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            edited.status.success(),
+            "{}",
+            String::from_utf8_lossy(&edited.stderr)
+        );
+        let current: Value = serde_json::from_slice(&edited.stdout).unwrap();
+        assert_ne!(current["updated"], revision);
+
+        content(call, "feedback", json!({"id":id,"vote":"helpful"}));
+        let conflict = call(
+            "update",
+            json!({"id":id,"revision":revision,"text":"Lost edit"}),
+        );
+        assert_eq!(conflict["isError"], true, "{conflict}");
+        assert_eq!(conflict["structuredContent"]["code"], "revision_conflict");
+        let fresh = content(call, "get", json!({"id":id}));
+        assert_eq!(fresh["text"], "Start at 100 coins.");
+        assert_eq!(fresh["updated"], current["updated"]);
+        assert_eq!(fresh["helpful"], 1, "The rejected edit must preserve votes");
+        let retry = content(
+            call,
+            "update",
+            json!({"id":id,"revision":fresh["updated"],"title":"Initial balance"}),
+        );
+        assert_eq!(retry["title"], "Initial balance");
+        assert_eq!(retry["text"], fresh["text"]);
+        assert_eq!(retry["helpful"], 0);
     });
 }
 

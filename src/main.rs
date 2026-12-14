@@ -1,10 +1,13 @@
 mod dashboard;
+mod inspect;
 mod intel;
 mod mcp;
 mod playtest;
 mod plugin;
 mod recall;
+mod regression;
 mod review;
+mod runner;
 mod runtime;
 mod store;
 
@@ -33,13 +36,15 @@ struct Args {
     limit: Option<usize>,
     offset: Option<usize>,
     line: Option<usize>,
+    changed: Option<String>,
     depth: Option<usize>,
     budget: Option<usize>,
     rebuild: Option<bool>,
     vote: Option<String>,
     other: Option<String>,
     report: Option<Value>,
-    #[serde(skip)]
+    status: Option<String>,
+    #[serde(rename = "revision")]
     expected_updated: Option<String>,
 }
 impl Args {
@@ -100,6 +105,29 @@ fn dispatch(root: &Path, command: &str, args: Value) -> Result<Value> {
             intel::dispatch(&store, command, &input)
         }
         "context" if input.budget.is_some() => intel::dispatch(&store, "brief", &input),
+        "architecture" => intel::architecture::agent_view(
+            &store,
+            input.query.as_deref(),
+            input.path.as_deref(),
+            input.limit.unwrap_or(8),
+        ),
+        "inspect" => inspect::inspect(&store, &input),
+        "plan" => {
+            let idx = intel::scan(&store, false)?;
+            let edges = intel::mapping::resolve(&store.root, &idx.files);
+            let plan = regression::plan(&store, &idx, &edges, input.changed.as_deref())?;
+            regression::page(plan, input.limit, input.offset)
+        }
+        "results" => {
+            let limit = input.limit.unwrap_or(8);
+            ensure!((1..=100).contains(&limit), "Use limit 1..100");
+            runner::results(
+                &store,
+                input.query.as_deref(),
+                limit,
+                input.offset.unwrap_or_default(),
+            )
+        }
         "trace" => runtime::ingest(
             &store.auxiliary("runtime")?,
             input.report.as_ref().context("Provide a trace report")?,
@@ -175,7 +203,8 @@ fn cli() -> Command {
         )
         .subcommand(
             Command::new("dashboard")
-                .about("Serve a local memory dashboard until interrupted")
+                .hide(true)
+                .about("Legacy local viewer retained for compatibility")
                 .arg(
                     Arg::new("scope")
                         .long("scope")
@@ -191,6 +220,12 @@ fn cli() -> Command {
                 .about("Write the optional Luau instrumentation module to stdout"),
         )
         .subcommand(Command::new("learn").about("Read a Renium test report as JSON from stdin"))
+        .subcommand(
+            Command::new("regress")
+                .about("Preview tests or explicitly run the selected checks in Renium")
+                .arg(flag("run", "Start Renium playtests in this trusted game"))
+                .arg(Arg::new("changed").long("changed").value_name("PATH")),
+        )
         .subcommand(
             Command::new("test")
                 .about("Run rbx test and learn from its result")
@@ -230,6 +265,10 @@ fn cli() -> Command {
             }
             if p.name == "kind" {
                 arg = arg.value_parser(store::KINDS);
+            } else if p.name == "vote" && name == "inspect" {
+                arg = arg.value_parser(["helpful", "unhelpful", "unrated", "mixed"]);
+            } else if p.name == "status" {
+                arg = arg.value_parser(["changed", "unchanged", "unavailable", "unlinked"]);
             } else if p.name == "vote" {
                 arg = arg.value_parser(["helpful", "unhelpful", "reset"]);
             } else if p.name == "scope" {
@@ -242,29 +281,6 @@ fn cli() -> Command {
                 "agents",
                 "Install or refresh unmodified Braindead instructions in AGENTS.md and CLAUDE.md",
             ));
-        }
-        if matches!(name, "context" | "search" | "list") {
-            sub = sub
-                .arg(
-                    Arg::new("scope")
-                        .long("scope")
-                        .value_parser(["project", "private", "global"])
-                        .help("Restrict results to one scope"),
-                )
-                .arg(
-                    Arg::new("kind")
-                        .long("kind")
-                        .value_parser(store::KINDS)
-                        .help("Restrict results to one kind"),
-                );
-        }
-        if name == "list" {
-            sub = sub.arg(
-                Arg::new("offset")
-                    .long("offset")
-                    .value_parser(clap::value_parser!(usize))
-                    .help("Skip this many entries"),
-            );
         }
         cli = cli.subcommand(sub);
     }
@@ -279,6 +295,7 @@ fn install_guides(root: &Path) -> Result<()> {
         include_str!("../tests/fixtures/agent-v020.md"),
         include_str!("../tests/fixtures/agent-v030.md"),
         include_str!("../tests/fixtures/agent-v040.md"),
+        include_str!("../tests/fixtures/agent-v050.md"),
     ];
     let mut pending = Vec::new();
     for name in ["AGENTS.md", "CLAUDE.md"] {
@@ -323,8 +340,7 @@ fn install_guides(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn execute() -> Result<ExitCode> {
-    let args = cli().get_matches();
+fn execute(args: &clap::ArgMatches) -> Result<ExitCode> {
     let (name, sub) = args.subcommand().unwrap();
     if name == "plugin" {
         return Ok(plugin::run());
@@ -333,6 +349,22 @@ fn execute() -> Result<ExitCode> {
         .get_one::<PathBuf>("root")
         .cloned()
         .unwrap_or(std::env::current_dir()?);
+    if name == "regress" {
+        let changed = sub.get_one::<String>("changed");
+        if !sub.get_flag("run") {
+            println!("{}", dispatch(&root, "plan", json!({"changed":changed}))?);
+            return Ok(ExitCode::SUCCESS);
+        }
+        let result = runner::run(&Store::open(&root, false)?, changed.map(String::as_str))?;
+        println!("{result}");
+        return Ok(
+            if result["passed"] == true || result["accept"] == "no_tests" {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            },
+        );
+    }
     if name == "trace-module" {
         let module = include_str!("../instrumentation/Trace.luau");
         if args.get_flag("json") {
@@ -405,7 +437,10 @@ fn execute() -> Result<ExitCode> {
         install_guides(&Store::open(&root, false)?.root)?;
         output["guides"] = json!(["AGENTS.md", "CLAUDE.md"]);
     }
-    if args.get_flag("json") || output.get("estimated_tokens").is_some() {
+    if args.get_flag("json")
+        || output.get("estimated_tokens").is_some()
+        || matches!(name, "results" | "inspect" | "architecture" | "plan")
+    {
         println!("{output}");
     } else if let Some(results) = output["results"].as_array() {
         println!(
@@ -447,9 +482,33 @@ fn execute() -> Result<ExitCode> {
     }
     Ok(ExitCode::SUCCESS)
 }
+fn error_code(err: &anyhow::Error) -> &'static str {
+    if err.is::<store::MissingMemory>() {
+        "not_found"
+    } else if err.is::<store::RevisionConflict>() {
+        "revision_conflict"
+    } else {
+        "request_failed"
+    }
+}
+
 fn main() -> ExitCode {
-    execute().unwrap_or_else(|e| {
-        eprintln!("braindead: {e:#}");
+    let args = cli().try_get_matches().unwrap_or_else(|err| {
+        if err.use_stderr() && std::env::args_os().skip(1).take_while(|x| x!="--").any(|x| x=="--json") {
+            eprintln!("{}",json!({"code":"invalid_arguments","message":err.to_string().lines().next().unwrap_or("Invalid arguments")}));
+            std::process::exit(2)
+        }
+        err.exit()
+    });
+    execute(&args).unwrap_or_else(|e| {
+        if args.get_flag("json") {
+            eprintln!(
+                "{}",
+                json!({"code":error_code(&e),"message":format!("{e:#}")})
+            );
+        } else {
+            eprintln!("braindead: {e:#}");
+        }
         ExitCode::FAILURE
     })
 }

@@ -196,7 +196,7 @@ pub fn dispatch(store: &Store, command: &str, args: &Args) -> Result<Value> {
     let output = match command {
         "brief" => {
             let edges = mapping::resolve(&store.root, &idx.files);
-            if matches!(args.scope.as_deref(), None | Some("private")) {
+            if brief::include_observations(args) {
                 let hints = match observations::hints(store, &idx, args.query.as_deref(), 3) {
                     Ok(h) => h,
                     Err(_) => {

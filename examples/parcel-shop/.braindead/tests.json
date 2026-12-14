@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "tests": [
+    {
+      "id": "parcel_shop",
+      "paths": [
+        "tests/ShopService.spec.luau",
+        "tests/RunTests.server.luau"
+      ],
+      "memories": ["p-0000000000000f1c"],
+      "check": "ParcelShopTestsPassed",
+      "timeout": 120
+    }
+  ]
+}

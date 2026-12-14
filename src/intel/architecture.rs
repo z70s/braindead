@@ -1,4 +1,4 @@
-//! A bounded dashboard projection of the same graph used by the CLI.
+//! Shared project-only graph projection for agent queries and the dashboard.
 use super::{graph, index::Source, mapping, node, rank, scan};
 use crate::store::Store;
 use anyhow::{Context, Result, bail, ensure};
@@ -9,6 +9,17 @@ struct Params {
     query: String,
     path: Option<String>,
     limit: usize,
+}
+
+fn validate_path(value: &str) -> Result<()> {
+    ensure!(
+        value.len() <= 4096
+            && !value.contains(['\\', ':'])
+            && !value.chars().any(char::is_control)
+            && value.split('/').all(|p| !matches!(p, "." | ".." | "")),
+        "Expected a project-relative source path"
+    );
+    Ok(())
 }
 
 pub(crate) fn decode(encoded: &str) -> Result<String> {
@@ -49,12 +60,7 @@ fn parse(params: &str) -> Result<Params> {
                 query = Some(value);
             }
             "path" if path.is_none() => {
-                ensure!(
-                    value.len() <= 4096
-                        && !value.contains(['\\', ':'])
-                        && value.split('/').all(|p| !matches!(p, "." | ".." | "")),
-                    "Expected a project-relative source path"
-                );
+                validate_path(&value)?;
                 path = Some(value);
             }
             "limit" if limit.is_none() => {
@@ -168,7 +174,69 @@ pub fn view(store: &Store, scope: Option<&str>, params: &str) -> Result<Value> {
         matches!(scope, None | Some("project")),
         "Architecture requires project scope"
     );
-    let params = parse(params)?;
+    project_view(store, parse(params)?, false)
+}
+
+/// All totals except `total` describe the selected neighbourhood before caps.
+/// The scope is fixed even when invoked by an agent with personal memory access.
+pub fn agent_view(
+    store: &Store,
+    query: Option<&str>,
+    path: Option<&str>,
+    limit: usize,
+) -> Result<Value> {
+    ensure!((1..=50).contains(&limit), "Use limit 1..50");
+    let query = query.unwrap_or_default();
+    ensure!(query.len() <= 1024, "Query too long");
+    ensure!(
+        !query.chars().any(char::is_control),
+        "Invalid control character"
+    );
+    let path = path.map(|p| p.replace('\\', "/"));
+    if let Some(p) = &path {
+        validate_path(p)?;
+    }
+    project_view(
+        store,
+        Params {
+            query: query.into(),
+            path,
+            limit,
+        },
+        true,
+    )
+}
+
+// Keep complete rows. In particular, never turn a clipped path into a different
+// valid-looking file name. Account for escaping and the separator between rows.
+fn bound_rows<T: serde::Serialize>(rows: &mut Vec<T>, mut bytes: usize) -> Result<()> {
+    for (i, row) in rows.iter().enumerate() {
+        let cost = serde_json::to_vec(row)?.len() + 1;
+        if cost > bytes {
+            rows.truncate(i);
+            break;
+        }
+        bytes -= cost;
+    }
+    Ok(())
+}
+
+fn edge_counts(edges: &[graph::Edge], candidates: &[&Source]) -> (usize, usize) {
+    let paths: HashSet<_> = candidates.iter().map(|f| f.path.as_str()).collect();
+    let mut total = 0;
+    let mut uncertain = 0;
+    for edge in edges {
+        if paths.contains(edge.from.as_str())
+            && edge.to.as_deref().is_none_or(|p| paths.contains(p))
+        {
+            total += 1;
+            uncertain += usize::from(edge.confidence != graph::RESOLVED || edge.to.is_none());
+        }
+    }
+    (total, uncertain)
+}
+
+fn project_view(store: &Store, params: Params, agent: bool) -> Result<Value> {
     let idx = scan(store, false)?;
     let files = &idx.files;
     let focus = params.path.as_deref();
@@ -183,32 +251,22 @@ pub fn view(store: &Store, scope: Option<&str>, params: &str) -> Result<Value> {
         .map(|p| graph::impact(&edges, p, files.len()))
         .unwrap_or_default();
     let mut selected = select(files, &edges, &impact, &params);
+    let matched = selected.len();
+    let counts = agent.then(|| edge_counts(&edges, &selected));
     let mut warnings = Vec::new();
-    if selected.len() > params.limit {
-        warnings.push(format!(
-            "Showing {} of {} candidate files. Narrow the search or focus a file.",
-            params.limit,
-            selected.len()
-        ));
-        selected.truncate(params.limit);
-    }
-    let visible: HashSet<_> = selected.iter().map(|f| f.path.as_str()).collect();
-    let affected = impact.len();
-    impact.retain(|i| visible.contains(i.path.as_str()));
-    if affected > impact.len() {
-        warnings.push(format!(
-            "Showing {} of {} affected files in the current view.",
-            impact.len(),
-            affected
-        ));
-    }
-    let links = visible_edges(&edges, &visible, &params, &mut warnings);
+    selected.truncate(params.limit);
     let (memories, memory_warnings) = store.all(Some("project"))?;
     let mut nodes = Vec::new();
     let mut shortened = false;
-    for f in selected {
-        let cap = if focus == Some(&f.path) { 64 } else { 12 };
-        // The dashboard needs only project IDs and titles. Skip status hashing
+    let mut node_bytes = 12 * 1024;
+    for f in &selected {
+        let cap = match (agent, focus == Some(&f.path)) {
+            (true, true) => 8,
+            (true, false) => 3,
+            (false, true) => 64,
+            (false, false) => 12,
+        };
+        // Both views need only project IDs and titles. Skip status hashing
         // for every attached memory and omit the duplicated require expressions.
         let mut item = node(store, f, &[], &params.query, cap);
         let obj = item.as_object_mut().context("Expected source object")?;
@@ -221,19 +279,89 @@ pub fn view(store: &Store, scope: Option<&str>, params: &str) -> Result<Value> {
             .map(|m| json!({"id":m.id, "title":m.title}))
             .collect();
         obj.insert("memories".into(), Value::Array(titles));
-        shortened |=
+        let mut cut =
             notes.next().is_some() || f.facts.symbols.len() > cap || f.facts.remotes.len() > cap;
         if let Some(Value::Array(diagnostics)) = obj.get_mut("diagnostics") {
-            shortened |= diagnostics.len() > cap;
+            cut |= diagnostics.len() > cap;
             diagnostics.truncate(cap);
         }
+        if agent && cut {
+            obj.insert("truncated".into(), Value::Bool(true));
+        }
+        if agent {
+            let mut size = serde_json::to_vec(&item)?.len() + 1;
+            if size > node_bytes && nodes.is_empty() {
+                // Even a single oversized symbol must not push the focus file out.
+                item = json!({"path":f.path,"side":f.side,"truncated":true});
+                size = serde_json::to_vec(&item)?.len() + 1;
+                cut = true;
+            }
+            if size > node_bytes {
+                break;
+            }
+            node_bytes -= size;
+        }
+        shortened |= cut;
         nodes.push(item);
+    }
+    selected.truncate(nodes.len());
+    if selected.len() < matched {
+        warnings.push(format!(
+            "Showing {} of {matched} candidate files. Narrow the search or focus a file.",
+            selected.len()
+        ));
+    }
+    let visible: HashSet<_> = selected.iter().map(|f| f.path.as_str()).collect();
+    let affected = impact.len();
+    impact.retain(|i| visible.contains(i.path.as_str()));
+    if agent {
+        bound_rows(&mut impact, 6 * 1024)?;
+    }
+    if affected > impact.len() {
+        warnings.push(format!(
+            "Showing {} of {} affected files in the current view.",
+            impact.len(),
+            affected
+        ));
+    }
+    let mut links = visible_edges(&edges, &visible, &params, &mut warnings);
+    if agent {
+        let before = links.len();
+        bound_rows(&mut links, 8 * 1024)?;
+        if before > links.len() {
+            warnings.push(
+                "Link details reached the response size limit. Use graph --path to inspect more."
+                    .into(),
+            );
+        }
     }
     if shortened {
         warnings.push("Some file details were shortened. Use code --path for more.".into());
     }
     warnings.extend(idx.warnings);
     warnings.extend(memory_warnings);
+    if let Some((edge_total, uncertain)) = counts {
+        if uncertain > 0 {
+            warnings.insert(
+                0,
+                "Some links are uncertain. Check edge confidence before relying on them.".into(),
+            );
+        }
+        let warning_count = warnings.len();
+        warnings.truncate(8);
+        bound_rows(&mut warnings, 2048)?;
+        let truncated = shortened
+            || nodes.len() < matched
+            || impact.len() < affected
+            || links.len() < edge_total
+            || warnings.len() < warning_count;
+        return Ok(json!({
+            "scope":"project", "path":focus, "total":files.len(), "matched_total":matched,
+            "edge_total":edge_total, "uncertain_edges":uncertain, "impact_total":affected,
+            "nodes":nodes, "edges":links, "impact":impact, "truncated":truncated,
+            "warnings":warnings, "warning_count":warning_count
+        }));
+    }
     if warnings.len() > 12 {
         let count = warnings.len() - 11;
         warnings.truncate(11);
@@ -294,6 +422,38 @@ mod tests {
             });
         }
         f
+    }
+
+    #[test]
+    fn agent_totals_include_unknown_targets_but_exclude_other_neighbourhoods() {
+        let files = [
+            source("Leaf.lua", None),
+            source("Model.lua", Some("Leaf")),
+            source("Other.lua", Some("Model")),
+        ];
+        let mut edges = graph::resolve(&files);
+        edges.push(graph::Edge {
+            from: "Model.lua".into(),
+            to: None,
+            kind: "require".into(),
+            name: "?".into(),
+            line: 3,
+            confidence: graph::DYNAMIC.into(),
+        });
+        assert_eq!(edge_counts(&edges, &[&files[0], &files[1]]), (2, 1));
+        assert_eq!(edge_counts(&edges, &[&files[1]]), (1, 1));
+        assert_eq!(edge_counts(&edges, &[]), (0, 0));
+    }
+
+    #[test]
+    fn byte_limits_keep_escaped_unicode_rows_whole() {
+        let first = "Grüße\n\"📦\"";
+        let cost = serde_json::to_vec(first).unwrap().len() + 1;
+        let mut rows = vec![first, "tail"];
+        bound_rows(&mut rows, cost).unwrap();
+        assert_eq!(rows, [first]);
+        bound_rows(&mut rows, cost - 1).unwrap();
+        assert!(rows.is_empty());
     }
 
     #[test]

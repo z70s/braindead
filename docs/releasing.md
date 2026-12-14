@@ -56,6 +56,22 @@ manual dispatches. It checks the following items.
 - A Linux package smoke test checks the archive layout, the exact contents
   of both license files and the checksum.
 
+## Check an in-place upgrade
+
+Use Python 3.11+ and trusted native binaries for all four releases. Pass
+each flag an executable or its extracted directory. The script selects
+`braindead.exe` on Windows and `braindead` on macOS and Linux.
+
+```sh
+python scripts/test-upgrade.py --v03 DIR_03 --v04 DIR_04 --v05 DIR_05 --v06 DIR_06
+```
+
+The test uses a temporary Parcel Shop copy and isolated memory homes.
+It checks all three scopes, stored bytes, IDs, votes, links, source status,
+guide updates, team isolation and private traces. Expect a single cache
+rebuild at each schema change (0.4 and 0.6) and reuse on unchanged scans.
+Each stage prints `PASS`. The test needs neither Studio nor network access.
+
 ## Cutting a release
 
 1. Set the same version in `Cargo.toml` (`package.version`) and
@@ -83,7 +99,7 @@ cargo build --release --locked
 python scripts/package.py                 # host binary from target/release -> dist/
 python scripts/package.py --target aarch64-apple-darwin   # reads target/<triple>/release
 python scripts/package.py --binary path/to/braindead --target x86_64-unknown-linux-musl
-python scripts/package.py --verify-only --tag v0.2.0      # only check versions
+python scripts/package.py --verify-only --tag v0.6.0      # only check versions
 ```
 
 Use `--out DIR` to change the output directory from `dist/`, `--root DIR`

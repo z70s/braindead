@@ -49,3 +49,31 @@ braindead source --path src/server/Pricing.luau --line 18 --limit 6
 
 Remove the `Tests` mapping from `default.project.json` before you ship a real
 game built from this example.
+
+## Repeat the regression
+
+This example contains a sample project fix with zero votes and a
+[declarative test](.braindead/tests.json). The server sets
+`shared.ParcelShopTestsPassed` only after every case succeeds.
+From the repository root, `lune run scripts/parcel-spec.luau` runs the
+same assertions offline with a simulated Roblox module tree.
+See [the full walkthrough](../../docs/regression.md) for a failing change,
+the Renium workflow, and the difference between a local prediction and a
+private run record. Work in a copy when experimenting.
+
+### Automated offline check
+
+From the repository root, run [the Parcel Shop check](../../scripts/test-parcel.py)
+with Python 3.11+, Lune, `rustc` and a Braindead binary matching `Cargo.toml`.
+It defaults to `target/debug/braindead` (`.exe` on Windows). Pass a different
+binary as the first argument or use `--luau-only` for the assertions alone.
+
+```sh
+python scripts/test-parcel.py
+```
+
+In a temporary copy, Lune runs the actual Luau spec at prices 15, 16 and 15.
+The middle run must fail with a total of 72 instead of 68. The real CLI selects
+the affected test. Only a [simulated Renium executable](../../tests/fixtures/rbx_stub.rs)
+is on its PATH. The check verifies that a simulated timeout preserves the
+accepted baseline and an empty selection adds no evidence. Studio stays closed.

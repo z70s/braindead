@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.0
+
+- Agents can inspect memory metadata, filter exact tags, follow incoming
+  links and request a bounded project architecture view over CLI, MCP
+  and Renium. The legacy dashboard remains available for compatibility.
+- Support conditional edits with `update --revision`, scoped lists, kind
+  filters in budgeted briefs and machine-readable error codes.
+- Define reproducible checks in `.braindead/tests.json` and link each test to
+  the scripts and shared project memories it protects.
+- Select tests from the last successful local snapshot, including deleted
+  paths, transitive changes, data assets, altered tests and uncertain edges.
+- Run checks explicitly with the standalone CLI and review private evidence
+  through `results`. No memory supplies commands. MCP and plugin access
+  to regression data is read-only. Plan pages default to eight
+  rows per list. The runner executes the entire selection. No selection
+  produces no new evidence.
+- Track calls through the optional Trace module in the static graph. The
+  derived index upgrades automatically on first use. Existing games can
+  opt into regression selection without converting notes or traces.
+
 ## 0.5.0
 
 - Record optional client and server instrumentation with the embedded Luau

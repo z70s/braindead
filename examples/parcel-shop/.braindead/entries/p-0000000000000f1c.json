@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "p-0000000000000f1c",
+  "scope": "project",
+  "kind": "fix",
+  "title": "Bulk discount rounds down",
+  "text": "Example regression. Five small parcels cost 68 coins after the ten percent bulk discount. The parcel_shop spec checks the rounded total and remaining wallet balance.",
+  "tags": [
+    "pricing",
+    "regression"
+  ],
+  "path": "src/server/Pricing.luau",
+  "digest": "cfb91e5fd3a835b7c615634373070f0de426fc89059b2df1c11a665cc491fd6b",
+  "created": "2026-12-14T00:00:00.000000Z",
+  "updated": "2026-12-14T00:00:00.000000Z",
+  "helpful": 0
+}

@@ -29,6 +29,17 @@ function Invoke-SmokeJson([string] $Program, [string[]] $Arguments) {
     return (ConvertFrom-Json -InputObject $output)
 }
 
+# Runs a command that must fail and returns its exit code, stdout and stderr.
+function Invoke-SmokeFailure([string] $Program, [string[]] $Arguments) {
+    $ErrorActionPreference = 'Continue'
+    $lines = @(& $Program @Arguments 2>&1)
+    $code = $LASTEXITCODE
+    if ($code -eq 0) { throw "$Program $Arguments unexpectedly succeeded. $($lines -join ' ')" }
+    $stderr = @($lines | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+    $stdout = @($lines | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+    return [pscustomobject]@{ Code = $code; Stdout = ($stdout -join "`n"); Stderr = ($stderr -join "`n") }
+}
+
 $oldPluginHome = $env:RENIUM_PLUGIN_HOME
 $oldMemoryHome = $env:BRAINDEAD_HOME
 $temporary = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
@@ -140,6 +151,96 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Trace import failed.' }
         $events = Invoke-SmokeJson $rbx ($selected + @('timeline', '--query', 'Checkout', '--limit', '1'))
         if ($events.total -ne 1 -or $events.events[0].graph.status -ne 'runtime_only') { throw 'Trace retrieval failed.' }
+        $config = '{"schema":1,"tests":[{"id":"shop","paths":["Prices.luau"],"memories":[],"check":"ShopDone","timeout":30}]}'
+        [IO.File]::WriteAllText((Join-Path $first '.braindead/tests.json'),$config)
+        $plan = Invoke-SmokeJson $rbx ($selected + @('plan'))
+        $records = Invoke-SmokeJson $rbx ($selected + @('results'))
+        if ($plan.selected[0].id -ne 'shop' -or $records.total -ne 0) { throw 'Regression preview failed.' }
+        Write-Output 'Passed read-only regression preview and evidence lookup.'
+        $arch = Invoke-SmokeJson $rbx ($selected + @('architecture', '--path', 'Prices.luau', '--limit', '3'))
+        $info = Invoke-SmokeJson $rbx ($selected + @('inspect', '--id', $local.id))
+        $page = Invoke-SmokeJson $rbx ($selected + @('list', '--scope', $after.scope, '--kind', $after.kind, '--limit', '1', '--offset', '0'))
+        if ($arch.scope -ne 'project' -or $arch.nodes.Count -lt 1 -or $info.focus.revision -ne $after.updated -or $page.total -lt 1) {
+            throw 'Agent projections did not match the game or memory revision.'
+        }
+        $edited = Invoke-SmokeJson $rbx ($selected + @('update', '--id', $local.id, '--revision', $info.focus.revision, '--title', 'Reviewed by the agent'))
+        if ($edited.title -ne 'Reviewed by the agent') { throw 'Conditional update through Renium failed.' }
+        Write-Output 'Passed scoped architecture, inspection, listing and conditional editing.'
+
+        # The revision read before the edit is now stale. Both entry points must refuse it.
+        $stale = $info.focus.revision
+        if ($edited.updated -eq $stale) { throw 'The edit did not advance the revision.' }
+        $staleArgs = @('update', '--id', $local.id, '--revision', $stale, '--title', 'Stale overwrite')
+        $viaPlugin = Invoke-SmokeFailure $rbx ($selected + $staleArgs)
+        if ($viaPlugin.Stdout -ne '' -or $viaPlugin.Stderr -notmatch 'changed during this edit') {
+            throw "Renium accepted or misreported a stale revision. $($viaPlugin.Stderr)"
+        }
+        $viaCli = Invoke-SmokeFailure $cli (@('--root', $first, '--json') + $staleArgs)
+        $conflict = ConvertFrom-Json -InputObject $viaCli.Stderr
+        if ($viaCli.Stdout -ne '' -or $conflict.code -ne 'revision_conflict') {
+            throw "The CLI did not report revision_conflict. $($viaCli.Stderr)"
+        }
+        $kept = Invoke-SmokeJson $cli @('--root', $first, '--json', 'get', '--id', $local.id)
+        $keptInfo = Invoke-SmokeJson $rbx ($selected + @('inspect', '--id', $local.id))
+        if ($kept.title -ne 'Reviewed by the agent' -or $kept.text -ne $local.text -or
+            $kept.updated -ne $edited.updated -or $keptInfo.focus.revision -ne $edited.updated) {
+            throw 'A rejected stale update changed the stored memory.'
+        }
+        $missing = Invoke-SmokeFailure $cli @('--root', $first, '--json', 'update', '--id', 'l-0000000000000000', '--revision', $stale, '--title', 'Nobody')
+        if ((ConvertFrom-Json -InputObject $missing.Stderr).code -ne 'not_found') {
+            throw "A conditional update of an absent memory was not reported as not_found. $($missing.Stderr)"
+        }
+        # A writer holding the current revision still succeeds, and Renium sees the result.
+        $fresh = Invoke-SmokeJson $cli @('--root', $first, '--json', 'update', '--id', $local.id, '--revision', $kept.updated, '--title', 'Reloaded edit')
+        $seen = Invoke-SmokeJson $rbx ($selected + @('get', '--id', $local.id))
+        if ($fresh.title -ne 'Reloaded edit' -or $seen.title -ne 'Reloaded edit' -or $seen.updated -ne $fresh.updated) {
+            throw 'A reloaded update did not persist across CLI and Renium.'
+        }
+        Write-Output 'Passed stale revision rejection through Renium and CLI without data change.'
+
+        # Two tests make plan paging observable. --limit 1 and --offset must split them.
+        [IO.File]::WriteAllText((Join-Path $first 'Tax.luau'), "local Tax = {}`nreturn Tax")
+        $null = Invoke-SmokeJson $rbx ($selected + @('index'))
+        $config = '{"schema":1,"tests":[{"id":"shop","paths":["Prices.luau"],"memories":[],"check":"ShopDone","timeout":30},{"id":"tax","paths":["Tax.luau"],"memories":[],"check":"TaxDone","timeout":30}]}'
+        [IO.File]::WriteAllText((Join-Path $first '.braindead/tests.json'), $config)
+        $full = Invoke-SmokeJson $rbx ($selected + @('plan'))
+        $head = Invoke-SmokeJson $rbx ($selected + @('plan', '--limit', '1'))
+        $tail = Invoke-SmokeJson $rbx ($selected + @('plan', '--limit', '1', '--offset', '1'))
+        $past = Invoke-SmokeJson $rbx ($selected + @('plan', '--limit', '1', '--offset', '2'))
+        $ids = @($full.selected | ForEach-Object { $_.id })
+        if ($ids.Count -ne 2 -or $full.selected_total -ne 2 -or $null -ne $full.next_offset -or $full.truncated) {
+            throw 'The unpaged plan should list both tests.'
+        }
+        if (@($head.selected).Count -ne 1 -or $head.selected[0].id -ne $ids[0] -or $head.selected_total -ne 2 -or
+            $head.limit -ne 1 -or $head.offset -ne 0 -or $head.next_offset -ne 1 -or -not $head.truncated) {
+            throw 'plan --limit 1 did not return the first page.'
+        }
+        if (@($tail.selected).Count -ne 1 -or $tail.selected[0].id -ne $ids[1] -or $tail.selected_total -ne 2 -or
+            $tail.offset -ne 1 -or $null -ne $tail.next_offset) {
+            throw 'plan --offset 1 did not return the last page.'
+        }
+        if (@($past.selected).Count -ne 0 -or $past.selected_total -ne 2 -or $null -ne $past.next_offset) {
+            throw 'An offset past the end should return an empty page with the full total.'
+        }
+        if ($head.digest -ne $full.digest -or $tail.digest -ne $full.digest -or $past.digest -ne $full.digest) {
+            throw 'Paging changed the plan digest.'
+        }
+        # Second opinion from the CLI on the same data.
+        $cliTail = Invoke-SmokeJson $cli @('--root', $first, '--json', 'plan', '--limit', '1', '--offset', '1')
+        if ($cliTail.digest -ne $full.digest -or $cliTail.selected[0].id -ne $ids[1] -or $cliTail.selected_total -ne 2) {
+            throw 'CLI and Renium disagree on the second plan page.'
+        }
+        foreach ($bad in @('0', '51')) {
+            $rejected = Invoke-SmokeFailure $rbx ($selected + @('plan', '--limit', $bad))
+            if ($rejected.Stderr -notmatch 'limit 1\.\.50') { throw "Renium accepted plan --limit $bad. $($rejected.Stderr)" }
+            $rejected = Invoke-SmokeFailure $cli @('--root', $first, '--json', 'plan', '--limit', $bad)
+            if ((ConvertFrom-Json -InputObject $rejected.Stderr).code -ne 'request_failed') {
+                throw "The CLI accepted plan --limit $bad. $($rejected.Stderr)"
+            }
+        }
+        $records = Invoke-SmokeJson $cli @('--root', $first, '--json', 'results')
+        if ($records.total -ne 0) { throw 'Plan previews must not record regression evidence.' }
+        Write-Output 'Passed plan paging with --limit and --offset, bound checks and CLI cross-check.'
         Write-Output 'Passed private offline trace import and timeline.'
         Write-Output 'Passed change impact, audit and budgeted context through Renium.'
     } finally {

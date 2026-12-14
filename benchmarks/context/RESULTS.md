@@ -1,11 +1,73 @@
 # Task-level context cost
 
-This is a scripted retrieval exercise on a small, synthetic Roblox game.
-Ten tasks require 20 memory facts, three stale-source indicators and nine
-facts found in code. The runs below used identical fixture v1
-(`9e60f24788c6`), a Windows x64 development build of 0.4.0, the Windows
-0.3.0 release and Python 3.13. The benchmark informed development.
-It is not a blind test of an LLM.
+## 0.6.0 development build
+
+On ten synthetic Roblox tasks, the 0.6.0 development build retrieved all
+required facts in 22 calls with `brief` and local lookup. The 0.3.0 release
+used 26 calls with `context` and the same local lookup policy. Fetching
+source excerpts before local lookup reduced the token advantage to
+11.6 tokens per solved task and increased the call count to 34.
+
+| Run | Workflow | Solved | Calls | Total tokens | Tokens per solved task | Estimated units per solved task |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Local lookup | 0.3.0 `context` | 10/10 | 26 | 7,673 | 767.3 | 964.1 |
+| Local lookup | 0.6.0 `brief` | 10/10 | 22 | 5,954 | 595.4 | 789.8 |
+| Excerpts first | 0.3.0 `context` control | 10/10 | 26 | 7,594 | 759.4 | 964.1 |
+| Excerpts first | 0.6.0 `brief`, up to three excerpts | 10/10 | 34 | 7,478 | 747.8 | 979.0 |
+
+Each run set up the [same fixture](fixtures/v1/) afresh. Generated memory
+IDs vary. Different ID strings can take different numbers of tokens even
+when their byte lengths match. Compare each candidate with its own baseline.
+Only the candidate requested extra `source` excerpts in the second run.
+It made 12 such calls across the ten tasks. Nine tasks in each workflow
+still used local grep or file reads.
+
+### Quality and unrelated queries
+
+All four rows retrieved 20/20 memory facts, 3/3 linked-file status indicators
+and 9/9 code facts. Mean recall of relevant memories was 1.000 in every row.
+Mean precision was 0.306 for `context` and 0.650 for `brief` in both runs.
+These are averages of per-task scores against the fixture's relevant IDs.
+
+**Both workflows passed just 1 of 3 negative probes.** A probe fails if a
+specific unrelated fact appears in the first memory response. N01 passed.
+N02 surfaced `HoldDuration 0` and N03 surfaced `LogOnboardingFunnelStepEvent`.
+Across the three probes, `context` surfaced 19 memories and `brief` surfaced
+four in each run. These controls are scored separately from the ten tasks.
+Verify weak matches before acting on them.
+
+### Measurement and limits
+
+The [machine-readable results](results-v060.json) record the fixture,
+executable and raw report SHA-256 digests, run settings, outcomes,
+retrieval quality and costs per task. Read each `calls` array in order using
+`call_columns`. The first entry is the initial request. The rest are
+follow-ups, including local reads. Task IDs map to [the fixture](fixtures/v1/tasks.json).
+The compact record omits raw responses, random memory IDs and machine paths.
+
+The runs used Windows x64, Python 3.13.17, fixture `context-1` and one
+iteration per policy. The baseline uses text `context --limit 5`. The
+candidate uses compact JSON `brief --budget 900` and the default section
+caps. Optional excerpts were limited to 12 lines each. Both sides used the
+same scripted grep terms and read windows. Local grep and reads count as calls.
+
+Token totals use `tiktoken` with `cl100k_base` on command inputs and outputs.
+Sum every call across the positive tasks, including follow-ups, retries and
+any failed tasks, then divide by the number solved. Estimated units round
+each input and output up separately to one unit per three UTF-8 bytes.
+No fixed charge per call was added.
+
+This exercise informed development. It measures scripted retrieval on one
+small game. It excludes common prompt text, model reasoning, MCP schema and
+transport overhead. It cannot predict an agent's choices or cost on other
+games. The baseline covers the original context workflow, one of several
+ways to use 0.3.0. See the [method and scoring rules](README.md).
+
+## Earlier 0.4.0 measurement
+
+These historical results used the Windows x64 0.4.0 development build,
+the Windows 0.3.0 release, Python 3.13 and the same fixture v1
+(`9e60f24788c6`). The 0.3.0 row belongs to that earlier measurement.
 
 | CLI workflow | Tasks solved | Calls | Tokens per solved task, cl100k_base | Estimated units per solved task |
 | --- | ---: | ---: | ---: | ---: |
@@ -14,31 +76,19 @@ It is not a blind test of an LLM.
 | 0.4.0 brief, up to three excerpts first | 10/10 | 34 | 749.0 | 978.6 |
 | 0.4.0 brief, 600 units, one four-line excerpt first | 8/10 | 34 | 874.5 | 1,137.9 |
 
-The baseline requests `context --limit 5` in text mode. The candidate uses
-compact JSON, a budget of 900 units unless specified, and the default
-per-section caps. The local lookup policy uses the same fixed grep terms
-and code windows on both sides. Nine tasks needed local lookups in each
-workflow. Initial calls, follow-up reads, retries, command input and output
-for **all** positive tasks contribute to the numerator, including failures.
-Divide that sum by the number solved. No fixed per-call charge was added.
-The estimate rounds each input and output up to units of three UTF-8 bytes.
-The tokenizer counts the same texts with `tiktoken` and `cl100k_base`.
-The estimate is a size control. It does not predict every model's tokenizer.
-
+The earlier trials used a 900-unit budget unless specified.
+Nine tasks needed local lookups in each workflow.
 All three complete workflows retrieved 20/20 memory, 3/3 status and 9/9
 code facts. The 600-unit trial missed two memory facts, on T05 and T10.
 All workflows passed only one of three unrelated-query controls. The default
 brief showed four memories on the controls and the baseline showed 19.
-Treat weak matches as leads. No saving is guaranteed for other projects,
-MCP clients, unscripted agents, tool schema overhead or model reasoning.
-The counts omit text common to both workflows such as the user's prompt.
-The baseline models the original context workflow, not every possible
-combination of 0.3 code tools.
 
 ## Reproduce
 
-Pass the paths to the two executables. The optional tokenizer needs
-`tiktoken` and may download its encoding on first use.
+Set `OLD` to the 0.3.0 executable and `NEW` to the development build under
+test. The first two commands reproduce the 0.6.0 policies. The third is the
+earlier 600-unit experiment. The optional tokenizer needs `tiktoken` and
+may download its encoding on first use.
 
 ```sh
 python benchmarks/context/context_bench.py --baseline "$OLD" --candidate "$NEW" --tiktoken --max-source 0 --json lookup.json
@@ -46,7 +96,7 @@ python benchmarks/context/context_bench.py --baseline "$OLD" --candidate "$NEW" 
 python benchmarks/context/context_bench.py --baseline "$OLD" --candidate "$NEW" --tiktoken --budget 600 --max-source 1 --source-limit 4 --json small.json
 ```
 
-## Index work
+## Earlier index timings
 
 In a separate 500-file synthetic Windows debug run, a cold build parsed
 500 scripts. Three warm builds parsed zero scripts each, and each of three

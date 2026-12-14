@@ -17,7 +17,7 @@ use std::{
 const MAX_REPORT: usize = 8 * 1024 * 1024;
 
 #[derive(Default)]
-struct Evidence {
+pub(crate) struct Evidence {
     passed: bool,
     matched_wait: bool,
     failures: BTreeSet<&'static str>,
@@ -75,7 +75,7 @@ impl Evidence {
         Ok(())
     }
 
-    fn analyze(report: &Value) -> Result<Self> {
+    pub(crate) fn analyze(report: &Value) -> Result<Self> {
         ensure!(report.is_object(), "Expected a playtest JSON object");
         let mut evidence = Self::default();
         for field in [
@@ -181,7 +181,7 @@ impl Evidence {
         Ok(evidence)
     }
 
-    fn verification_check(&self) -> Result<()> {
+    pub(crate) fn verification_check(&self) -> Result<()> {
         ensure!(self.failures.is_empty(), "the playtest reported a failure");
         ensure!(self.passed, "the playtest outcome was inconclusive");
         ensure!(
@@ -259,7 +259,7 @@ pub fn learn(store: &Store, report: Value) -> Result<Value> {
 
 // Resolve before switching working directories. In particular, never let Windows
 // pick up a game-local rbx.exe or a batch script with shell argument expansion.
-fn renium(root: &Path) -> Result<PathBuf> {
+pub(crate) fn renium(root: &Path) -> Result<PathBuf> {
     let path = env::var_os("PATH").context("PATH is missing")?;
     let name = if cfg!(windows) { "rbx.exe" } else { "rbx" };
     let repo = root

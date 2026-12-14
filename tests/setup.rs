@@ -64,6 +64,8 @@ fn upgrades_original_agent_block_and_preserves_custom_guides() {
         include_str!("fixtures/agent-v010.md"),
         include_str!("fixtures/agent-v020.md"),
         include_str!("fixtures/agent-v030.md"),
+        include_str!("fixtures/agent-v040.md"),
+        include_str!("fixtures/agent-v050.md"),
     ] {
         let game = workspace.game(&format!("Upgrade-{}", old.len()));
         let customized = old.replace("Braindead memory", "Personal notes");

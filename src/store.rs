@@ -275,6 +275,17 @@ impl std::fmt::Display for MissingMemory {
 
 impl std::error::Error for MissingMemory {}
 
+#[derive(Debug)]
+pub(crate) struct RevisionConflict;
+
+impl std::fmt::Display for RevisionConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The memory changed during this edit. Reload before saving.")
+    }
+}
+
+impl std::error::Error for RevisionConflict {}
+
 fn read_error(id: &str, err: std::io::Error) -> anyhow::Error {
     if err.kind() == std::io::ErrorKind::NotFound {
         MissingMemory(id.to_owned()).into()
@@ -309,6 +320,14 @@ fn lock(dir: &Path, existing: Option<&str>) -> Result<File> {
 
 impl Store {
     pub fn open(start: &Path, init: bool) -> Result<Self> {
+        Self::open_in(
+            start,
+            init,
+            std::env::var_os("BRAINDEAD_HOME").map(PathBuf::from),
+        )
+    }
+
+    pub(crate) fn open_in(start: &Path, init: bool, local_home: Option<PathBuf>) -> Result<Self> {
         let start = start
             .canonicalize()
             .with_context(|| format!("Cannot open {}", start.display()))?;
@@ -328,8 +347,8 @@ impl Store {
         // A shell may start anywhere, including a home directory with a
         // dotfiles repository. Only an initialized game opens project data.
         let ready = init || shared.is_dir();
-        let home = if let Some(h) = std::env::var_os("BRAINDEAD_HOME") {
-            PathBuf::from(h)
+        let home = if let Some(h) = local_home {
+            h
         } else {
             ProjectDirs::from("dev", "Braindead", "Braindead")
                 .context("No local data directory. Set BRAINDEAD_HOME")?
@@ -518,7 +537,7 @@ impl Store {
                     .expected_updated
                     .as_ref()
                     .is_none_or(|t| t == &current.updated),
-                "The memory changed during this edit. Reload before saving."
+                RevisionConflict
             );
             current
         } else {

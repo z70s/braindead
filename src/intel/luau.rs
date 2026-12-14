@@ -1,4 +1,9 @@
 //! Luau facts from the recovered syntax tree. Nothing in a game is executed.
+//!
+//! Calls through the optional `instrumentation/Trace.luau` module count as the
+//! Roblox remote action they wrap, but only when the receiver is the result of
+//! an explicit `require(...Trace)` in scope and the wrapper fits the script's
+//! side (`.server` / `.client`). Wrapper bodies are never evaluated.
 use full_moon::{
     LuaVersion,
     ast::{
@@ -79,6 +84,40 @@ fn peel(mut expr: &Expression) -> &Expression {
         expr = expression;
     }
     expr
+}
+
+/// Remote wrappers of `instrumentation/Trace.luau`. Other members (`start`,
+/// `mark`, `watch`, `export`, ...) touch no remote.
+const WRAPPERS: [&str; 6] = [
+    "fireServer",
+    "fireClient",
+    "fireAllClients",
+    "invokeServer",
+    "handleInvoke",
+    "observe",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Side {
+    Server,
+    Client,
+}
+
+/// True when a `require` argument names the Trace module itself:
+/// `...:WaitForChild("Trace")`, `script.Parent.Trace` or `"./Trace"`.
+fn traces(target: &Value) -> bool {
+    match target {
+        Value::Path { leaf, .. } => leaf == "Trace",
+        Value::Text(path) => {
+            let file = path.rsplit('/').next().unwrap_or(path);
+            let stem = file
+                .strip_suffix(".luau")
+                .or_else(|| file.strip_suffix(".lua"))
+                .unwrap_or(file);
+            stem == "Trace"
+        }
+        _ => false,
+    }
 }
 
 fn identifier(text: &str) -> bool {
@@ -184,6 +223,10 @@ enum Value {
         index: usize,
         depth: usize,
     },
+    /// Result of an explicit `require(...Trace)`.
+    TraceModule,
+    /// One remote wrapper of that module, e.g. `Trace.fireServer`.
+    TraceWrapper(&'static str),
     Unknown(String),
 }
 
@@ -193,6 +236,12 @@ impl Value {
     }
 
     fn child(self, leaf: String, property: bool) -> Self {
+        if matches!(self, Self::TraceModule) {
+            return WRAPPERS
+                .iter()
+                .find(|w| **w == leaf)
+                .map_or(Self::Unknown(leaf), |w| Self::TraceWrapper(w));
+        }
         let Self::Path { expr, at, .. } = self else {
             return Self::Unknown(leaf);
         };
@@ -242,6 +291,10 @@ struct Analyzer {
     created: HashMap<usize, Creation>,
     declarations: HashMap<String, usize>,
     type_depth: usize,
+    // Side from the file name; `None` for modules shared by both runtimes.
+    side: Option<Side>,
+    // `function T.<wrapper>(param, ...)`: table, first line, last line, param.
+    wrappers: Vec<(String, usize, usize, String)>,
 }
 
 impl Analyzer {
@@ -393,6 +446,33 @@ impl Analyzer {
         });
     }
 
+    /// `Trace.<wrapper>(remote, ...)` stands for the wrapped remote action at
+    /// this call site. A wrapper for the other side, or `observe` in a module
+    /// whose side is unknown, records nothing; so does a created remote whose
+    /// class the wrapper rejects at run time. Only the first argument is read.
+    fn trace_call(&mut self, wrapper: &str, args: &FunctionArgs, at: usize) {
+        let action = match (wrapper, self.side) {
+            ("fireServer" | "invokeServer", Some(Side::Server))
+            | ("fireClient" | "fireAllClients" | "handleInvoke", Some(Side::Client)) => return,
+            ("fireServer", _) => "FireServer",
+            ("fireClient", _) => "FireClient",
+            ("fireAllClients", _) => "FireAllClients",
+            ("invokeServer", _) => "InvokeServer",
+            ("handleInvoke", _) => "OnServerInvoke",
+            ("observe", Some(Side::Server)) => "OnServerEvent",
+            ("observe", Some(Side::Client)) => "OnClientEvent",
+            _ => return,
+        };
+        let target = self.arg(args);
+        if let Value::Created { index, .. } = &target {
+            let function = self.facts.remotes[*index].class == "RemoteFunction";
+            if function != matches!(action, "InvokeServer" | "OnServerInvoke") {
+                return;
+            }
+        }
+        self.remote(&target, action, at);
+    }
+
     fn set_parent(&mut self, index: usize, parent: Value, same_scope: bool) {
         let c = self.created.entry(index).or_default();
         c.parents += 1;
@@ -467,9 +547,22 @@ impl Analyzer {
                     }
                 }
                 Suffix::Call(Call::AnonymousCall(args)) => match current {
-                    Value::Loader if observe => {
-                        let dependency = self.arg(args).dependency(line(prefix));
-                        self.facts.requires.push(dependency);
+                    Value::Loader => {
+                        let target = self.arg(args);
+                        let module = traces(&target);
+                        if observe {
+                            self.facts.requires.push(target.dependency(line(prefix)));
+                        }
+                        if module {
+                            Value::TraceModule
+                        } else {
+                            Value::unknown()
+                        }
+                    }
+                    Value::TraceWrapper(wrapper) => {
+                        if observe {
+                            self.trace_call(wrapper, args, line(args));
+                        }
                         Value::unknown()
                     }
                     Value::Path { ref expr, .. } if expr == "Instance.new" => {
@@ -622,6 +715,15 @@ impl Visitor for Analyzer {
                     } else {
                         self.bind(id.clone(), Value::unknown(), false, line(stmt));
                     }
+                    if let Some((table, wrapper)) = id.rsplit_once('.')
+                        && WRAPPERS.contains(&wrapper)
+                        && let Some(Parameter::Name(param)) = f.body().parameters().iter().next()
+                    {
+                        let start = line(stmt);
+                        let end = stmt.end_position().map_or(start, |p| p.line().max(start));
+                        self.wrappers
+                            .push((table.to_owned(), start, end, name(param)));
+                    }
                     "function"
                 };
                 self.symbol(stmt, kind, id);
@@ -737,7 +839,24 @@ impl Visitor for Analyzer {
 pub fn parse(path: &str, source: &str) -> Facts {
     let parsed =
         full_moon::parse_fallible(source.trim_start_matches('\u{feff}'), LuaVersion::luau());
-    let mut analyzer = Analyzer::default();
+    let mut parts = path.rsplit(['/', '\\']);
+    let file = parts.next().unwrap_or(path);
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    let fallback = if stem == "init" {
+        parts.next().unwrap_or(stem)
+    } else {
+        stem
+    };
+    let mut analyzer = Analyzer {
+        side: if stem.ends_with(".server") {
+            Some(Side::Server)
+        } else if stem.ends_with(".client") {
+            Some(Side::Client)
+        } else {
+            None
+        },
+        ..Analyzer::default()
+    };
     for error in parsed.errors().iter().take(12) {
         let (at, _) = error.range();
         let label = match error {
@@ -768,19 +887,12 @@ pub fn parse(path: &str, source: &str) -> Facts {
             r.path.clone_from(&path);
         }
     }
-    let mut parts = path.rsplit(['/', '\\']);
-    let file = parts.next().unwrap_or(path);
-    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    let mut module_name = None;
     if let Some(LastStmt::Return(r)) = parsed.ast().nodes().last_stmt()
         && let Some(result) = r.returns().iter().next()
         && !stem.ends_with(".server")
         && !stem.ends_with(".client")
     {
-        let fallback = if stem == "init" {
-            parts.next().unwrap_or(stem)
-        } else {
-            stem
-        };
         let module = match peel(result) {
             Expression::Var(Var::Name(t)) => name(t),
             _ => fallback.to_owned(),
@@ -790,12 +902,28 @@ pub fn parse(path: &str, source: &str) -> Facts {
             .get(&module)
             .copied()
             .unwrap_or_else(|| line(r));
+        module_name = Some(module.clone());
         analyzer.symbol(r, "module", module);
         if let Some(sym) = analyzer.facts.symbols.last_mut()
             && sym.kind == "module"
         {
             sym.line = start;
         }
+    }
+    // Inside the Trace module the wrappers forward to whatever remote they get:
+    // `remote:FireServer(...)` there is no edge of the game. Drop exactly those
+    // receiver-parameter facts; static remotes in the module stay.
+    let wrappers = std::mem::take(&mut analyzer.wrappers);
+    if fallback == "Trace"
+        && let Some(module) = &module_name
+    {
+        let spans: Vec<_> = wrappers.iter().filter(|w| &w.0 == module).collect();
+        analyzer.facts.remotes.retain(|r| {
+            !(r.dynamic
+                && spans.iter().any(|(_, start, end, param)| {
+                    (*start..=*end).contains(&r.line) && r.name == *param
+                }))
+        });
     }
     analyzer.facts.symbols.sort_by_key(|s| s.line);
     analyzer.facts
@@ -1123,5 +1251,194 @@ if ready then loose.Parent = RS end"#,
             .map(|r| (r.expr.as_str(), r.dynamic))
             .collect();
         assert_eq!(got, [("1234", false), ("99", false), ("0x10", true)]);
+    }
+
+    fn sided(path: &str, source: &str) -> Facts {
+        let facts = parse(path, source);
+        assert!(facts.diagnostics.is_empty(), "{facts:?}");
+        facts
+    }
+
+    #[test]
+    fn trace_wrappers_on_the_server_map_to_the_wrapped_actions() {
+        let f = sided(
+            "src/ServerScriptService/QAServer.server.luau",
+            r#"local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local QAShared = ReplicatedStorage:WaitForChild("QAShared")
+local Trace = require(QAShared:WaitForChild("Trace"))
+Trace.start()
+local buy = Instance.new("RemoteFunction")
+buy.Name = "QABuy"
+Trace.handleInvoke(buy, function(player, itemId)
+    Trace.mark("buy_ok", "done")
+    return { ok = true }
+end)
+buy.Parent = ReplicatedStorage
+local report = Instance.new("RemoteEvent")
+report.Name = "QAClientReport"
+Trace.observe(report)
+report.Parent = ReplicatedStorage
+Trace.fireAllClients(report, "secret payload")
+Trace.fireClient(ReplicatedStorage.Net.Toast, player)
+Trace.fireServer(report)
+Trace.invokeServer(buy)"#,
+        );
+        let buy = Some("ReplicatedStorage.QABuy");
+        let report = Some("ReplicatedStorage.QAClientReport");
+        assert_eq!(
+            paths(&f),
+            [
+                ("QABuy", "new", buy, false),
+                ("QABuy", "OnServerInvoke", buy, false),
+                ("QAClientReport", "new", report, false),
+                ("QAClientReport", "OnServerEvent", report, false),
+                ("QAClientReport", "FireAllClients", report, false),
+                (
+                    "Toast",
+                    "FireClient",
+                    Some("ReplicatedStorage.Net.Toast"),
+                    false
+                ),
+            ]
+        );
+        let lines: Vec<_> = f.remotes.iter().map(|r| r.line).collect();
+        assert_eq!(lines, [5, 7, 12, 14, 16, 17]);
+        assert_eq!(f.remotes[1].class, "RemoteFunction");
+        assert_eq!(f.remotes[3].class, "RemoteEvent");
+        assert_eq!(
+            f.requires[0].expr,
+            "game:GetService(\"ReplicatedStorage\").QAShared.Trace"
+        );
+        assert!(
+            !serde_json::to_string(&f)
+                .unwrap()
+                .contains("secret payload")
+        );
+    }
+
+    #[test]
+    fn trace_wrappers_on_the_client_map_to_the_wrapped_actions() {
+        let f = sided(
+            "src/StarterPlayer/StarterPlayerScripts/QAClient.client.luau",
+            r#"local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Trace = require(ReplicatedStorage:WaitForChild("QAShared"):WaitForChild("Trace"))
+local buy = ReplicatedStorage:WaitForChild("QABuy", 20) :: RemoteFunction
+local report = ReplicatedStorage:WaitForChild("QAClientReport", 20) :: RemoteEvent
+local first = Trace.invokeServer(buy, "small_parcel", 1)
+Trace.observe(report)
+Trace.fireServer(report, first)
+Trace.handleInvoke(buy, function() end)
+Trace.fireAllClients(report)
+Trace.fireClient(report, nil)"#,
+        );
+        let buy = Some("ReplicatedStorage.QABuy");
+        let report = Some("ReplicatedStorage.QAClientReport");
+        assert_eq!(
+            paths(&f),
+            [
+                ("QABuy", "InvokeServer", buy, false),
+                ("QAClientReport", "OnClientEvent", report, false),
+                ("QAClientReport", "FireServer", report, false),
+            ]
+        );
+        let got: Vec<_> = f
+            .remotes
+            .iter()
+            .map(|r| (r.class.as_str(), r.line))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("RemoteFunction", 5),
+                ("RemoteEvent", 6),
+                ("RemoteEvent", 7)
+            ]
+        );
+    }
+
+    #[test]
+    fn trace_edges_need_an_explicit_require_and_mark_dynamic_targets() {
+        let f = clean(
+            r#"local RS = game:GetService("ReplicatedStorage")
+local Trace = require(RS.Trace)
+local Tracer = require(RS.Tracer)
+local Ambient = shared.BraindeadTrace
+Tracer.fireServer(RS.A)
+Ambient.fireServer(RS.B)
+Trace.fireServer(RS.Remotes[getName()])
+Trace.observe(RS.C)
+local fire = Trace.fireServer
+fire(RS.D)
+do
+    local Trace = { fireServer = function() end }
+    Trace.fireServer(RS.E)
+end
+local function relay(Trace, remote) Trace.fireServer(remote) end
+local event = Instance.new("RemoteEvent")
+Trace.invokeServer(event)
+Trace.handleInvoke()
+Trace:fireServer(RS.F)
+local Text = require("./Trace")
+Text.fireClient(RS.G)"#,
+        );
+        assert_eq!(
+            paths(&f),
+            [
+                // Computed child name: the target is unknown.
+                ("?", "FireServer", None, true),
+                // An alias of a wrapper is still that wrapper.
+                ("D", "FireServer", Some("ReplicatedStorage.D"), false),
+                // invokeServer rejects a RemoteEvent: only its creation remains.
+                ("event", "new", None, true),
+                ("?", "OnServerInvoke", None, true),
+                ("G", "FireClient", Some("ReplicatedStorage.G"), false),
+            ]
+        );
+        let lines: Vec<_> = f.remotes.iter().map(|r| r.line).collect();
+        assert_eq!(lines, [7, 10, 16, 18, 21]);
+        // `observe` in a module used by both sides has no fixed direction.
+        assert!(
+            !f.remotes
+                .iter()
+                .any(|r| r.action.starts_with("On") && r.name == "C")
+        );
+        assert_eq!(f.requires.len(), 3);
+    }
+
+    #[test]
+    fn the_trace_module_itself_has_no_forwarding_edges() {
+        let source = include_str!("../../instrumentation/Trace.luau");
+        let f = parse("instrumentation/Trace.luau", source);
+        assert!(f.remotes.is_empty(), "{:?}", f.remotes);
+        assert!(
+            f.symbols
+                .iter()
+                .any(|s| s.kind == "module" && s.name == "Trace")
+        );
+        // The same code under another module name keeps its dynamic facts.
+        let other = parse("src/Shared/Net.luau", source);
+        assert!(
+            other
+                .remotes
+                .iter()
+                .any(|r| r.dynamic && r.name == "remote")
+        );
+
+        let small = r#"local Trace = {}
+function Trace.fireServer(remote, ...)
+    remote:FireServer(...)
+    game.ReplicatedStorage.Log:FireServer()
+end
+function Trace.ping(remote) remote:FireServer() end
+return Trace"#;
+        let expected = [
+            ("Log", "FireServer", Some("ReplicatedStorage.Log"), false),
+            ("remote", "FireServer", None, true),
+        ];
+        for path in ["src/Shared/Trace.luau", "src/Shared/Trace/init.luau"] {
+            let f = sided(path, small);
+            assert_eq!(paths(&f), expected, "{path}");
+            assert_eq!(f.remotes[1].line, 6);
+        }
     }
 }
