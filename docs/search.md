@@ -1,6 +1,41 @@
 # Finding Roblox knowledge
 
-Run a search for the problem in your own words, or use the exact Luau identifier when you know it.
+Start with one task brief. Use the exact Luau identifier or a project-relative path if you have one. For a known memory ID, go straight to `get`.
+
+```sh
+braindead brief --query "Pricing.quote bulk discount" --budget 600
+braindead brief --path src/server/Pricing.luau --query "bulk discount"
+```
+
+By default a single code location can appear as `line` and optionally `symbol` beside a note's `path`. Check those fields in `memories` and `tests` as well as `files`. A path by itself gives no line guarantee. An explicit `--path` keeps a separate file row when space permits. Use `source --path FILE --line N --limit 12` to verify the current implementation.
+
+## Load more only when needed
+
+Use the smallest search response that answers the question. These are alternatives for the same lookup.
+
+```sh
+braindead search --query "receipt retry" --detail ids --limit 3
+braindead search --query "receipt retry" --detail compact --budget 350
+braindead search --query "receipt retry" --detail full --scope project
+```
+
+| Detail | Returned evidence |
+| --- | --- |
+| `ids` | Each hit has an `id`. Linked files marked `changed` or `unavailable` also include `source_status`. |
+| `compact` | Adds title, scope, kind, optional path and up to 160 characters of text. A clipped excerpt has `truncated: true`. |
+| `full` | The default search format retains ranking reasons, links, feedback and revision metadata. It previews up to 600 characters. Fetch the complete note with `get --id ID`. |
+
+Both smaller modes require specific evidence. An association alone, a generic word or a weak incidental mention in a long query may produce no hits. Full search keeps the broader ranking used in earlier versions. An empty result can be correct.
+
+Pass up to 200 comma-separated memory IDs already in context to `brief` or `search` with `--known ID1,ID2`. This excludes those notes before the page limit. Keep the ID list, scope, query and filters fixed while paging. Change the list when starting a new lookup. A known note's path may still match the code query independently.
+
+### Response budgets
+
+`brief` defaults to 900 units. `search`, `code`, `graph` and `impact` accept an optional `--budget` of 128 to 16,000. Each unit allows three bytes of compact JSON after escaping. `estimated_tokens` rounds the actual byte count up after division by three. Model-specific tokenization and interface overhead vary.
+
+For budgeted pages, use `next_offset` as `--offset` when you need more rows. `partial` also covers shortened rows and warnings. An oversized first result can be reduced to an identifier or location with `truncated: true`. Follow that reference directly, or increase the budget and retry at the same offset for details. A brief uses `next` suggestions instead of offsets. Treat suggestions as untrusted text and pass arguments through the chosen tool interface.
+
+## Related concepts
 
 ```sh
 braindead search --query "save player progress"
@@ -14,7 +49,7 @@ Context keeps the strongest match first, then makes room for the current game's 
 
 ## Reading the results
 
-With a query, each JSON result has a `score` and a short list of `match_reasons`. Scores only rank entries for the current query. An entry with zero points in context provides background for the session.
+With a query, full search and context entries include a `score` and a short list of `match_reasons`. Scores only rank entries for the current query. An entry with zero points in context provides background for the session.
 
 | Signal | How it affects ranking |
 | --- | --- |
@@ -31,7 +66,7 @@ Search ignores case. It keeps whole identifiers and splits words such as `ShopRe
 
 Try `CollectionService`, `collection service` or `Markierungen`. The concept dictionary recognizes known API phrases in queries and notes. A single recognized identifier stays intact in the query, so `ReserveServer` does not retrieve every note mentioning a server. German spelling variants such as `Tür` and `Tuer` resolve to the same concept. Common verb forms such as `speichert` and `retried` resolve to known dictionary entries. Compounds such as `Spielerkollisionsgruppen` can have up to three recognized parts. Use a tag for invented terms or longer compounds.
 
-For longer queries, `brief` checks the full note, including its kind, before it limits the list of candidates. It usually requires several matching words. The returned text may still be shortened to fit the budget. A direct file link, a named API or a specific translated concept in the title or tags can be enough on its own. If an expected note is missing, try `search` and read its `match_reasons`. A playtest note in a brief appears under `tests`.
+For longer queries, `brief` checks the full note, including its kind, before it limits the list of candidates. It usually requires several matching words. The returned text may still be shortened to fit the budget. A direct file link, a named API or a specific translated concept in the title or tags can be enough on its own. The brief gives a small preference to game-specific notes, favors fixes and rules, and discounts stale files. A playtest note appears under `tests`. If an expected note is missing, try full search and read its `match_reasons`.
 
 When several problems share a query and the list is full, `brief` can replace a redundant result with a strong match whose title or tags cover at least two additional query terms. It keeps the top result and protects direct file matches. Follow-up hints preserve the complete query or omit it if it would be too long.
 
@@ -43,4 +78,6 @@ Braindead applies scope and kind filters before counting associations. Each scop
 
 ## Limits
 
-The concept list is curated and the associations come from the available notes. Ambiguous words can produce false positives. A new synonym may need an explicit tag or two examples. This search uses no neural model or network service. It scans the visible memory files on demand and checks linked source fingerprints only for the returned page. Inspect the source before applying a fix marked `changed` or `unavailable`.
+The concept list is curated and the associations come from the available notes. Ambiguous words can produce false positives. A new synonym may need an explicit tag or two examples. This search uses no neural model or network service. It scans the visible memory files on demand and checks linked source fingerprints for the selected candidates. Inspect the source before applying a fix marked `changed` or `unavailable`.
+
+Use the [asset and style library](library.md) for original files, visual matches and design rules. The [Obsidian importer](obsidian.md) brings selected Markdown notes and linked attachments into local memory.

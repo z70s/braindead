@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.9.0
+
+- `brief` can put a matching code location next to its note or test.
+  `brief` and `search` can skip known IDs. Use `search --detail ids` or
+  `compact` for focused results. Full search remains the default.
+  `search`, `code`, `graph` and `impact` accept [response budgets](docs/search.md).
+- Store and restore local original files by version. Track variants and
+  dependencies, deduplicate bytes by SHA-256 and find similar PNG, JPEG
+  and WebP images. See [format coverage](docs/library.md#format-coverage).
+- Keep separate design rules per game, area and component. Resolve a
+  matching style or compose named components explicitly. Assets and
+  styles default to private. [Grant access](docs/library.md#permissions)
+  to each project-scoped record separately.
+- [Import from Obsidian](docs/obsidian.md) brings selected Markdown notes,
+  relationships and linked originals into a game. Preview issues, keep
+  personal imports private and review conflicts on repeat imports.
+- The CLI, MCP server and Renium plugin expose all three new commands.
+  The 0.8.0 index stays on schema 4. See the
+  [upgrade instructions and measured costs](docs/releases/0.9.0.md),
+  [controlled replay](benchmarks/replay09/RESULTS.md) and
+  [fresh-agent repairs](benchmarks/trials09/RESULTS.md).
+
 ## 0.8.0
 
 - **Breaking change.** CLI data commands now print compact JSON by default.

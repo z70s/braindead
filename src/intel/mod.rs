@@ -146,6 +146,97 @@ pub fn node(store: &Store, file: &Source, memories: &[Entry], query: &str, cap: 
     result
 }
 
+/// Keep entire serialized pages inside the same byte ceiling as brief.
+/// The full response remains unchanged unless the caller asked for a budget.
+pub(crate) fn fit_page(
+    mut page: Value,
+    section: &str,
+    budget: usize,
+    offset: usize,
+) -> Result<Value> {
+    ensure!(
+        (128..=16_000).contains(&budget),
+        "Use a budget between 128 and 16000"
+    );
+    let max = budget * 3;
+    let items = std::mem::replace(&mut page[section], json!([]));
+    let rows = items.as_array().expect("paged section");
+    page["budget"] = json!(budget);
+    page["estimated_tokens"] = json!(budget);
+    page["partial"] = json!(false);
+    page["next_offset"] = json!(offset.saturating_add(rows.len()));
+    let mut partial = false;
+    if serde_json::to_vec(&page)?.len() + 100 > max {
+        let warnings = page["warnings"].as_array().map_or(0, Vec::len);
+        if warnings > 0 {
+            page["warning_count"] =
+                json!(warnings.max(page["warning_count"].as_u64().unwrap_or(0) as usize));
+            page["warnings"] = json!([]);
+            partial = true;
+        }
+        // An impact page can repeat a long input path.
+        if serde_json::to_vec(&page)?.len() + 100 > max {
+            page.as_object_mut().unwrap().remove("path");
+            partial = true;
+        }
+    }
+    let mut left = max.saturating_sub(serde_json::to_vec(&page)?.len());
+    let mut delivered = Vec::new();
+    for row in rows {
+        let comma = usize::from(!delivered.is_empty());
+        let cost = serde_json::to_vec(row)?.len() + comma;
+        if cost <= left {
+            left -= cost;
+            delivered.push(row.clone());
+            partial |= row["truncated"] == true;
+            continue;
+        }
+        partial = true;
+        // A shorter page preserves order. Only reduce a row when it
+        // cannot fit on a page of its own.
+        if !delivered.is_empty() {
+            break;
+        }
+        let fields: &[&str] = match section {
+            "files" => &["path", "side"],
+            "results" => &["id", "source_status"],
+            "edges" => &["from", "to", "line", "kind", "confidence"],
+            _ => break,
+        };
+        let mut compact = json!({"truncated": true});
+        for key in fields {
+            if let Some(value) = row.get(*key) {
+                compact[*key] = value.clone();
+            }
+        }
+        if serde_json::to_vec(&compact)?.len() <= left {
+            delivered.push(compact);
+        }
+        break;
+    }
+    let next = offset.saturating_add(delivered.len());
+    if next < page["total"].as_u64().unwrap_or(0) as usize && !delivered.is_empty() {
+        partial = true;
+        page["next_offset"] = json!(next);
+    } else {
+        page.as_object_mut().unwrap().remove("next_offset");
+        if delivered.is_empty() && !rows.is_empty() {
+            page["next"] = json!("increase budget");
+        }
+    }
+    page[section] = Value::Array(delivered);
+    page["partial"] = json!(partial);
+    loop {
+        let bytes = serde_json::to_vec(&page)?.len();
+        ensure!(bytes <= max, "Increase the response budget");
+        let estimate = bytes.div_ceil(3);
+        if page["estimated_tokens"] == estimate {
+            return Ok(page);
+        }
+        page["estimated_tokens"] = json!(estimate);
+    }
+}
+
 pub fn dispatch(store: &Store, command: &str, args: &Args) -> Result<Value> {
     let query = args.query.as_deref().unwrap_or_default();
     ensure!(query.len() <= 1024, "Query too long");
@@ -302,5 +393,14 @@ pub fn dispatch(store: &Store, command: &str, args: &Args) -> Result<Value> {
         idx.warnings.truncate(10);
     }
     output["warnings"] = json!(idx.warnings);
+    if let Some(budget) = args.budget {
+        let section = match command {
+            "graph" => "edges",
+            "impact" => "impact",
+            "code" => "files",
+            _ => return Ok(output),
+        };
+        return fit_page(output, section, budget, offset);
+    }
     Ok(output)
 }

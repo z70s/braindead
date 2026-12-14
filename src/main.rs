@@ -1,6 +1,9 @@
+mod asset;
 mod inspect;
 mod intel;
+mod library;
 mod mcp;
+mod obsidian;
 mod playtest;
 mod plugin;
 mod recall;
@@ -9,6 +12,9 @@ mod review;
 mod runner;
 mod runtime;
 mod store;
+mod style;
+mod vault;
+mod visual;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Arg, ArgAction, Command};
@@ -32,6 +38,11 @@ struct Args {
     path: Option<String>,
     id: Option<String>,
     query: Option<String>,
+    known: Option<String>,
+    detail: Option<String>,
+    style: Option<String>,
+    area: Option<String>,
+    component: Option<String>,
     limit: Option<usize>,
     offset: Option<usize>,
     line: Option<usize>,
@@ -63,7 +74,86 @@ fn display_root(root: &Path) -> String {
     path.into_owned()
 }
 
+// CLI and Renium pass complex metadata as one JSON flag. MCP callers can
+// supply the same object directly. Never interpret a path as a metadata file.
+fn library_request(root: &Path, command: &str, mut args: Value) -> Result<Value> {
+    if let Some(data) = args.get_mut("data") {
+        if let Some(raw) = data.as_str() {
+            ensure!(raw.len() <= 65536, "Maximum metadata size is 64 KiB");
+            *data = serde_json::from_str(raw).context("Expected a JSON object in data")?;
+        }
+        ensure!(
+            data.is_object() && serde_json::to_vec(data)?.len() <= 65536,
+            "Use a metadata object up to 64 KiB"
+        );
+    }
+    let store = Store::open(root, false)?;
+    match command {
+        "asset" => asset::dispatch(&store, args),
+        "style" => style::dispatch(&store, args),
+        "obsidian" => obsidian::dispatch(&store, args),
+        _ => bail!("Unknown library command"),
+    }
+}
+
+// Only touch design storage when the caller provides a design selector. Charge
+// the escaped JSON and key against the same hard ceiling as the ordinary brief.
+fn design_brief(store: &Store, mut input: Args) -> Result<Value> {
+    let budget = input.budget.unwrap_or(900);
+    ensure!(
+        (128..=16_000).contains(&budget),
+        "Use a budget between 128 and 16000"
+    );
+    let mut request = json!({
+        "action":"resolve", "style":input.style, "area":input.area,
+        "component":input.component, "query":input.query, "scope":input.scope,
+        "budget":(budget/3).clamp(128,400)
+    });
+    if let Some(known) = input.known.as_deref() {
+        let (styles, notes): (Vec<_>, Vec<_>) = known
+            .split(',')
+            .map(str::trim)
+            .partition(|id| id.starts_with("style-"));
+        if !styles.is_empty() {
+            request["known"] = json!(styles.join(","));
+            input.known = (!notes.is_empty()).then(|| notes.join(","));
+        }
+    }
+    request.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+    let mut design = style::dispatch(store, request)?;
+    let reserve = |value: &Value| -> Result<usize> {
+        // Include the separator, field name and potential extra digits in both
+        // top-level token counters after restoring the original budget.
+        Ok((serde_json::to_vec(value)?.len() + 16).div_ceil(3))
+    };
+    if reserve(&design)? > budget - 128 {
+        design = json!({"partial":true,"next":"style --action resolve"});
+    }
+    input.budget = Some(budget.saturating_sub(reserve(&design)?).max(128));
+    let mut brief = intel::dispatch(store, "brief", &input)?;
+    brief["budget"] = json!(budget);
+    brief["estimated_tokens"] = json!(budget);
+    brief["design"] = design;
+    if brief["design"]["partial"] == true {
+        brief["partial"] = json!(true);
+    }
+    if serde_json::to_vec(&brief)?.len() > budget * 3 {
+        brief.as_object_mut().unwrap().remove("design");
+        brief["partial"] = json!(true);
+    }
+    loop {
+        let estimate = serde_json::to_vec(&brief)?.len().div_ceil(3);
+        if brief["estimated_tokens"] == estimate {
+            return Ok(brief);
+        }
+        brief["estimated_tokens"] = json!(estimate);
+    }
+}
+
 fn dispatch(root: &Path, command: &str, args: Value) -> Result<Value> {
+    if matches!(command, "asset" | "style" | "obsidian") {
+        return library_request(root, command, args);
+    }
     let input: Args = serde_json::from_value(args)?;
     let store = Store::open(root, command == "init")?;
     match command {
@@ -100,6 +190,9 @@ fn dispatch(root: &Path, command: &str, args: Value) -> Result<Value> {
         ),
         "review" => review::analyze(&store, input.scope.as_deref()),
         "consolidate" => review::consolidate(&store),
+        "brief" if input.style.is_some() || input.component.is_some() || input.area.is_some() => {
+            design_brief(&store, input)
+        }
         "index" | "code" | "graph" | "source" | "brief" | "audit" | "impact" => {
             intel::dispatch(&store, command, &input)
         }
@@ -265,6 +358,8 @@ fn cli() -> Command {
                 arg = arg.value_parser(["changed", "unchanged", "unavailable", "unlinked"]);
             } else if p.name == "vote" {
                 arg = arg.value_parser(["helpful", "unhelpful", "reset"]);
+            } else if p.name == "scope" && name == "obsidian" {
+                arg = arg.value_parser(["private", "project"]);
             } else if p.name == "scope" {
                 arg = arg.value_parser(["project", "private", "global"]);
             }

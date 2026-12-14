@@ -1,6 +1,6 @@
 [package]
 name = "braindead"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.90"
 description = "Project memory, Luau analysis and regression checks for AI agents working on Roblox games"
@@ -20,7 +20,13 @@ tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std"] }
 uuid = { version = "1", features = ["v4"] }
 blake3 = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+sha2 = "0.11"
+pulldown-cmark = { version = "0.13", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [profile.release]
 strip = true

@@ -54,44 +54,59 @@ manual dispatches. It checks the following items.
 - `cargo test --locked --all-targets` on Linux, Windows and macOS
 - `cargo check --locked` on the `rust-version` toolchain (1.90)
 - `python scripts/notices.py --check` before the Linux package build
+- Python tests for the benchmark tools and packaging scripts
 - A Linux package smoke test checks the archive layout, the exact contents
   of both license files and the README banner, and the archive checksum.
 
 For a rehearsal, run **Release** manually on the candidate branch with
 `candidate_tag` set to the expected version, including the `v` prefix.
 Download the four workflow artifacts and verify their checksums. A manual
-run tests and builds all four targets and skips the draft job. It
-creates no tag or release.
+run tests and builds all four targets and skips the draft job. Each
+runner uses `scripts/verify-install.py` to check the checksum, validate
+the packaged files and exercise the extracted binary on its native
+platform. A rehearsal creates no tag or release.
 
 ## Check an in-place upgrade
 
 Use Python 3.11+ and trusted native binaries for the published releases
-0.3.0 through 0.7.0. Pass each flag an executable or its extracted
-directory, for example `dist/github-v0.7.0/Braindead`. The script selects
+0.3.0 through 0.8.0. Pass each flag an executable or its extracted
+directory, for example `dist/github-v0.8.0/Braindead`. The script selects
 `braindead.exe` on Windows and `braindead` on macOS and Linux.
 
 ```sh
 python scripts/test-upgrade.py --v03 DIR_03 --v04 DIR_04 --v05 DIR_05 --v06 DIR_06
 python scripts/test-upgrade.py --v03 DIR_03 --v04 DIR_04 --v05 DIR_05 --v06 DIR_06 --v07 DIR_07
+python scripts/test-upgrade.py --v03 DIR_03 --v04 DIR_04 --v05 DIR_05 --v06 DIR_06 --v07 DIR_07 --v08 DIR_08
 ```
 
-Before tagging 0.8.0, add the candidate binary with the optional `--v08`
-flag after `--v07` (`--v08` requires `--v07` so 0.8.0 upgrades from a real
-0.7.0 game). Its `--version` output must read `braindead 0.8.0`.
+`--v08` requires `--v07` so 0.8.0 upgrades from a real 0.7.0 game.
+
+Before tagging 0.9.0, add the candidate binary with the optional `--v09`
+flag after the published 0.8.0 (`--v09` requires `--v08`, which requires
+`--v07`). Its `--version` output must read `braindead 0.9.0`. The expected
+0.9.0 index schema defaults to the `SCHEMA` constant in
+`src/intel/index.rs` of the checkout you run the script from, so run it from
+the tagged candidate commit. Pass `--v09-schema N` to state it explicitly,
+for example when checking a binary built from another commit.
 
 ```sh
-python scripts/test-upgrade.py --v03 DIR_03 --v04 DIR_04 --v05 DIR_05 --v06 DIR_06 --v07 DIR_07 --v08 DIR_08
+python scripts/test-upgrade.py --v03 DIR_03 --v04 DIR_04 --v05 DIR_05 --v06 DIR_06 --v07 DIR_07 --v08 DIR_08 --v09 DIR_09
 ```
 
 The test uses a temporary Parcel Shop copy and isolated memory homes.
 It checks all three scopes, stored bytes, IDs, votes, links, source status,
-guide migrations (including 0.7.0 to 0.8.0 while preserving custom edits),
-team and cross-game isolation and private traces from 0.5 on.
+guide migrations (preserving custom edits), team and cross-game isolation
+and private traces from 0.5 on. 0.9.0 must read the guides, memories, cache
+and trace that 0.8.0 left behind without rewriting them. Its managed guide
+block must match a fresh 0.9.0 guide and may stay identical to 0.8.0.
 Expect a single cache rebuild at each schema change (0.4, 0.6 and 0.7 with
 schema 4) and warm reuse without rewriting the cache when the schema stays
-unchanged (0.5 and 0.8, reusing the 0.7.0 schema 4 cache). A warm start in a
-new process must also reuse every file without rewriting the cache. Each stage
-prints `PASS`. The test needs neither Studio nor network access.
+unchanged (0.5 and 0.8, reusing the 0.7.0 schema 4 cache). For 0.9.0 the
+script expects a rebuild if its schema differs from 4 and warm reuse
+otherwise. A warm start in a new process must also reuse every file without
+rewriting the cache. Each stage prints `PASS` with the schema and whether
+the cache was rebuilt or reused. The test needs neither Studio nor network
+access.
 
 ## Cutting a release
 
@@ -122,7 +137,7 @@ cargo build --release --locked
 python scripts/package.py                 # host binary from target/release -> dist/
 python scripts/package.py --target aarch64-apple-darwin   # reads target/<triple>/release
 python scripts/package.py --binary path/to/braindead --target x86_64-unknown-linux-musl
-python scripts/package.py --verify-only --tag v0.8.0      # check package inputs
+python scripts/package.py --verify-only --tag v0.9.0      # check package inputs
 ```
 
 Use `--out DIR` to change the output directory from `dist/`, `--root DIR`

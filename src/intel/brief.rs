@@ -12,7 +12,7 @@ use super::{
 use crate::{
     Args,
     recall::{self, generic},
-    store::Store,
+    store::{Entry, Store},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -147,6 +147,16 @@ struct Query {
     words: Vec<Word>,
     has_identifier: bool,
     question: bool,
+}
+
+/// Compact search and task briefs use the same evidence check, evaluated
+/// against the full note before paging or producing a clipped excerpt.
+pub(crate) fn task_matcher(raw: &str) -> Result<impl Fn(&Entry) -> bool + use<>> {
+    ensure!(raw.len() <= 1024, "Query too long");
+    let task = Query::new(raw);
+    Ok(move |e: &crate::store::Entry| {
+        task.supported_by(&e.title, e.path.as_deref(), &e.tags, &e.kind, &e.text)
+    })
 }
 
 struct Word {
@@ -321,6 +331,23 @@ impl Query {
                 used.extend(word.signals.intersection(&signals));
                 count += 1;
                 if count == required {
+                    return true;
+                }
+            }
+        }
+        // A regular plural can corroborate an independent literal anchor.
+        // It must not count twice alongside its singular or an alias thereof.
+        if anchored && count + 1 == required {
+            for word in &self.words {
+                if let Some(stem) = word.key.strip_suffix('s')
+                    && stem.len() >= 4
+                    && !stem.ends_with('s')
+                    && !generic(stem)
+                    && !signals.contains(&word.key)
+                    && let Some(literal) = signals.get(stem)
+                    && !used.contains(literal)
+                    && !word.signals.iter().any(|s| used.contains(s))
+                {
                     return true;
                 }
             }
@@ -623,7 +650,10 @@ fn kind_weight(kind: &str) -> i64 {
 
 fn rank(note: &Value) -> i64 {
     let score = note["score"].as_i64().unwrap_or(0).max(0);
-    let ranked = score * kind_weight(note["kind"].as_str().unwrap_or_default()) / 100;
+    // Recall already folds in bounded observed feedback. Prefer equally
+    // supported game-specific rules to a generic cross-project match.
+    let local = if note["scope"] == "global" { 0 } else { 5 };
+    let ranked = score * (kind_weight(note["kind"].as_str().unwrap_or_default()) + local) / 100;
     if stale(note) { ranked * 3 / 5 } else { ranked }
 }
 
@@ -634,7 +664,8 @@ fn memory_row(note: &Value, bytes: usize) -> (Value, Value, bool) {
     let cut = cut || note["truncated"] == true;
     let mut row = json!({"id":note["id"],"scope":note["scope"],"kind":note["kind"],"text":body});
     let title = note["title"].as_str().unwrap_or_default().trim();
-    if !title.is_empty() && !text.to_lowercase().contains(&title.to_lowercase()) {
+    let shown = format!("{} {}", body, note["path"].as_str().unwrap_or_default());
+    if !title.is_empty() && !recall::signals(title).is_subset(&recall::signals(&shown)) {
         row["title"] = json!(clip(title, 80));
     }
     if let Some(path) = note["path"].as_str() {
@@ -741,7 +772,7 @@ fn select<'a>(
             picked.push(*linked);
         }
     }
-    let more = strong.len() > picked.len();
+    let more = strong.len() > cap;
     (picked, more)
 }
 
@@ -827,7 +858,12 @@ fn compose(
         path: path.map(str::to_owned),
         scope: args.scope.clone(),
         kind: args.kind.clone(),
-        limit: Some(if focused { 16 } else { 8 }),
+        known: args.known.clone(),
+        limit: Some(
+            args.limit
+                .unwrap_or_default()
+                .max(if focused { 16 } else { 8 }),
+        ),
         ..Default::default()
     };
     // A filename seed helps rank related notes. It isn't a question whose
@@ -864,7 +900,20 @@ fn compose(
         .filter(|f| Some(f.path.as_str()) != path)
         .filter_map(|f| {
             let score = if focused {
-                relevance(f, &q) + usize::from(anchors.contains(f.path.as_str())) * MIN_FILE_SCORE
+                let evidence = relevance(f, &q);
+                let linked = anchors.contains(f.path.as_str());
+                // A note already supplies the path. Don't use it to create
+                // an otherwise unrelated file hit with arbitrary declarations.
+                if linked
+                    && evidence == 0
+                    && args.limit.is_none()
+                    && path.is_none()
+                    && f.facts.diagnostics.is_empty()
+                    && !is_test(&f.path)
+                {
+                    return None;
+                }
+                evidence + usize::from(linked) * MIN_FILE_SCORE
             } else {
                 usize::from(path.is_none() && !f.facts.diagnostics.is_empty())
             };
@@ -905,6 +954,23 @@ fn compose(
                 }
                 let score = q.score(&e.name);
                 let both = from && to;
+                // A single loose mention of a module does not justify
+                // expanding one of its callers in a task with linked notes.
+                if args.limit.is_none()
+                    && path.is_none()
+                    && !anchors.is_empty()
+                    && !both
+                    && e.kind == "require"
+                    && e.confidence == super::graph::RESOLVED
+                    && score <= 7
+                    && !q.mentions(&e.name)
+                    && e.to.as_deref().is_none_or(|target| {
+                        let filename = target.rsplit('/').next().unwrap_or(target);
+                        !q.mentions(filename.split('.').next().unwrap_or(filename))
+                    })
+                {
+                    return None;
+                }
                 (score > 0 || both || target(&e.from) || e.to.as_deref().is_some_and(target))
                     .then_some((score, both, e))
             })
@@ -1017,23 +1083,56 @@ fn compose(
         }
         out
     };
-    let advice_rows = note_rows(&advice, caps.memories);
+    let mut advice_rows = note_rows(&advice, caps.memories);
     evidence.extend(note_rows(
         &playtests,
         caps.tests.saturating_sub(evidence.len()),
     ));
+    let mut file_rows = Vec::new();
+    for (role, file) in &chosen {
+        let (full, short) = code_row(file, &q, *role, cap, &covered);
+        // Put a single useful code location on the note that already
+        // names this file. Keep explicit source requests, diagnostics,
+        // tests, remote evidence and multiple distinct matches intact.
+        if args.limit.is_none()
+            && path.is_none()
+            && *role == Role::Hit
+            && anchors.contains(file.path.as_str())
+            && ["diagnostic", "test", "remotes", "requires"]
+                .iter()
+                .all(|k| full.get(*k).is_none())
+            && let Some((note, compact)) = advice_rows
+                .iter_mut()
+                .chain(&mut evidence)
+                .find(|(n, _)| n["path"] == file.path)
+        {
+            let mut independent = full["symbols"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|s| {
+                    let name = s["name"].as_str().unwrap_or_default();
+                    let member = name.rsplit(['.', ':']).next().unwrap_or(name);
+                    s["kind"] != "module" && q.score(member) > 0
+                });
+            let symbol = independent.next();
+            if independent.next().is_none() {
+                for row in std::iter::once(note).chain(compact.iter_mut()) {
+                    if let Some(s) = symbol {
+                        row["symbol"] = s["name"].clone();
+                        row["line"] = s["line"].clone();
+                    } else if let Some(line) = full.get("line") {
+                        row["line"] = line.clone();
+                    }
+                }
+                continue;
+            }
+        }
+        file_rows.push((full, Some(short)));
+    }
     rows.push(("memories", advice_rows));
     rows.push(("tests", evidence));
-    rows.push((
-        "files",
-        chosen
-            .iter()
-            .map(|(role, f)| {
-                let (full, short) = code_row(f, &q, *role, cap, &covered);
-                (full, Some(short))
-            })
-            .collect(),
-    ));
+    rows.push(("files", file_rows));
     rows.push((
         "graph",
         links
@@ -1058,6 +1157,21 @@ fn compose(
             for i in range {
                 if let Some((full, short)) = items.get_mut(i) {
                     pack.push(section, full.take(), short.take())?;
+                }
+            }
+        }
+    }
+    // The tight-budget fallback can shorten an otherwise complete note.
+    // Point at that precise record rather than suggesting a broad retry.
+    for section in ["memories", "tests"] {
+        for row in pack.body[section].as_array().into_iter().flatten() {
+            if hints.len() < 2
+                && row["truncated"] == true
+                && let Some(id) = row["id"].as_str()
+            {
+                let hint = format!("get --id {id}");
+                if !hints.contains(&hint) {
+                    hints.push(hint);
                 }
             }
         }

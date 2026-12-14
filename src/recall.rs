@@ -729,7 +729,54 @@ fn score<'q>(entry: &Entry, query: &'q Query, related: &[String]) -> Match<'q> {
 }
 
 pub fn recall(store: &Store, command: &str, args: &Args) -> Result<Value> {
+    if command == "search" {
+        let detail = args.detail.as_deref().unwrap_or("full");
+        ensure!(
+            matches!(detail, "ids" | "compact" | "full"),
+            "Choose detail ids, compact or full"
+        );
+        if detail != "full" {
+            let supported =
+                crate::intel::brief::task_matcher(args.query.as_deref().unwrap_or_default())?;
+            return recall_with_focus(store, command, args, None, supported);
+        }
+    }
     recall_with_focus(store, command, args, None, |_| true)
+}
+
+fn known_ids(args: &Args) -> Result<HashSet<&str>> {
+    let raw = args.known.as_deref().unwrap_or_default();
+    ensure!(raw.len() <= 16_384, "Too many known IDs");
+    let known: HashSet<_> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    ensure!(known.len() <= 200, "Use at most 200 known IDs");
+    Ok(known)
+}
+
+fn compact_hit(entry: &Entry, store: &Store, ids: bool) -> Value {
+    let mut hit = json!({"id":entry.id});
+    let status = entry.status(&store.root);
+    if matches!(status, "changed" | "unavailable") {
+        hit["source_status"] = json!(status);
+    }
+    if !ids {
+        hit["title"] = json!(entry.title);
+        hit["scope"] = json!(entry.scope);
+        hit["kind"] = json!(entry.kind);
+        if let Some(path) = &entry.path {
+            hit["path"] = json!(path);
+        }
+        let mut text = entry.text.chars();
+        let excerpt: String = text.by_ref().take(160).collect();
+        if text.next().is_some() {
+            hit["truncated"] = json!(true);
+        }
+        hit["text"] = json!(excerpt);
+    }
+    hit
 }
 
 /// A brief's indexed path is an independent match, even if its query never
@@ -743,6 +790,9 @@ pub(crate) fn recall_with_focus(
 ) -> Result<Value> {
     let direct = |e: &Entry| focus.is_some() && e.path.as_deref() == focus;
     let context = command == "context";
+    let detail = args.detail.as_deref().unwrap_or("full");
+    let compact = command == "search" && detail != "full";
+    let known = known_ids(args)?;
     let limit = args.limit.unwrap_or(if context { 8 } else { 15 });
     ensure!((1..=50).contains(&limit), "Use a limit between 1 and 50");
     let raw = args.query.as_deref().unwrap_or("");
@@ -780,6 +830,9 @@ pub(crate) fn recall_with_focus(
     }
     let mut ranked = Vec::new();
     for (e, matched) in entries.iter().zip(matches) {
+        if known.contains(e.id.as_str()) {
+            continue;
+        }
         let freq = &frequencies[e.scope.as_str()];
         let relevance = matched.score
             + matched
@@ -789,6 +842,15 @@ pub(crate) fn recall_with_focus(
                 .sum::<i32>();
         if command == "search" && relevance == 0 && !direct(e) {
             continue;
+        }
+        if compact && !direct(e) {
+            let specific = matched.evidence.iter().any(|(signal, _)| match signal {
+                Signal::Literal(word) => !generic(word),
+                Signal::Concept(name) => !broad_concept(name),
+            });
+            if relevance < 50 || !specific || !accept(e) {
+                continue;
+            }
         }
         let mut priority = 0;
         if context {
@@ -844,11 +906,19 @@ pub(crate) fn recall_with_focus(
         .iter()
         // The brief checks complete entries before the candidate cutoff.
         // Only accepted notes need a file status or a serialized view.
-        .filter(|(_, e, _)| direct(e) || accept(e))
+        .filter(|(_, e, _)| compact || direct(e) || accept(e))
         .skip(args.offset.unwrap_or_default())
         .take(limit)
         .map(|((points, _), e, reasons)| {
+            if compact {
+                return compact_hit(e, store, detail == "ids");
+            }
             let mut view = e.view(&store.root, if context { 400 } else { 600 });
+            if !known.is_empty()
+                && let Some(links) = view["links"].as_array_mut()
+            {
+                links.retain(|v| v.as_str().is_none_or(|id| !known.contains(id)));
+            }
             if !query.terms.is_empty() {
                 view["score"] = json!(points);
                 view["match_reasons"] = json!(reasons);
@@ -856,5 +926,11 @@ pub(crate) fn recall_with_focus(
             view
         })
         .collect();
-    Ok(json!({"results":results,"total":ranked.len(),"warnings":warnings}))
+    let output = json!({"results":results,"total":ranked.len(),"warnings":warnings});
+    if command == "search"
+        && let Some(budget) = args.budget
+    {
+        return crate::intel::fit_page(output, "results", budget, args.offset.unwrap_or_default());
+    }
+    Ok(output)
 }

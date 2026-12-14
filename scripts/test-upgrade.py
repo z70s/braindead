@@ -2,8 +2,10 @@
 """Verify an offline Parcel Shop upgrade from Braindead 0.3.0 through 0.6.0.
 
 Supply a native executable or an extracted package directory for each release.
-Pass --v07 to continue the same game through 0.7.0 (index schema 4), and
---v08 after --v07 to continue through 0.8.0 (warm reuse of schema 4).
+Pass --v07 to continue the same game through 0.7.0 (index schema 4),
+--v08 after --v07 to continue through 0.8.0 (warm reuse of schema 4) and
+--v09 after --v08 to continue through 0.9.0. The 0.9.0 index schema defaults
+to the SCHEMA constant in src/intel/index.rs; override it with --v09-schema.
 Runs in an isolated temporary directory using only the Python standard library.
 """
 
@@ -11,6 +13,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -18,9 +21,15 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "examples" / "parcel-shop"
-SCHEMAS = {"0.3.0": 1, "0.4.0": 2, "0.5.0": 2, "0.6.0": 3, "0.7.0": 4, "0.8.0": 4}
-OPTIONAL = {"0.7.0", "0.8.0"}
-TRACED = {"0.5.0", "0.6.0", "0.7.0", "0.8.0"}
+# 0.9.0 is filled in from the source tree or --v09-schema before the run.
+SCHEMAS = {"0.3.0": 1, "0.4.0": 2, "0.5.0": 2, "0.6.0": 3, "0.7.0": 4, "0.8.0": 4, "0.9.0": None}
+OPTIONAL = {"0.7.0", "0.8.0", "0.9.0"}
+# Each later optional stage must upgrade a game the previous real release wrote.
+REQUIRES = {"0.8.0": "0.7.0", "0.9.0": "0.8.0"}
+TRACED = {"0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"}
+# Releases whose agent guide block may stay identical to the previous one.
+GUIDE_MAY_STAY = {"0.9.0"}
+INDEX_SOURCE = ROOT / "src" / "intel" / "index.rs"
 PRICE = "src/server/Pricing.luau"
 CLIENT = "src/client/ShopClient.client.luau"
 START = b"<!-- braindead:memory -->"
@@ -29,25 +38,55 @@ HEADER = "# Team · Österreich\r\nKeep our own rules.\r\n".encode()
 FOOTER = b"\r\n## Local review checklist\r\n- Verify the source.\r\n"
 
 
-def releases():
+def flag(version):
+    return "--v" + version.replace(".", "")[:2]
+
+
+def source_schema(path=INDEX_SOURCE):
+    """Return the Luau index schema declared by the candidate source tree."""
+    found = re.findall(r"^const SCHEMA: u32 = (\d+);", path.read_text(encoding="utf-8"), re.M)
+    if len(found) != 1:
+        raise ValueError(f"Expected one index SCHEMA constant in {path}")
+    return int(found[0])
+
+
+def releases(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for version in SCHEMAS:
         note = (
-            " (optional; requires --v07)"
-            if version == "0.8.0"
+            f" (optional; requires {flag(REQUIRES[version])})"
+            if version in REQUIRES
             else " (optional)"
             if version in OPTIONAL
             else ""
         )
         parser.add_argument(
-            "--v" + version.replace(".", "")[:2],
+            flag(version),
             dest=version, type=Path, metavar="PATH", required=version not in OPTIONAL,
             help=f"Braindead {version} binary or extracted directory{note}",
         )
-    args = parser.parse_args()
+    parser.add_argument(
+        "--v09-schema", type=int, metavar="N",
+        help="Expected 0.9.0 index schema (default: SCHEMA in src/intel/index.rs)",
+    )
+    args = parser.parse_args(argv)
     paths = {v: getattr(args, v) for v in SCHEMAS if getattr(args, v) is not None}
-    if "0.8.0" in paths and "0.7.0" not in paths:
-        parser.error("--v08 requires --v07 so 0.8.0 upgrades from a real 0.7.0 game")
+    for version, previous in REQUIRES.items():
+        if version in paths and previous not in paths:
+            parser.error(
+                f"{flag(version)} requires {flag(previous)} so {version} upgrades "
+                f"from a real {previous} game"
+            )
+    if args.v09_schema is not None and "0.9.0" not in paths:
+        parser.error("--v09-schema requires --v09")
+    if "0.9.0" in paths:
+        try:
+            schema = args.v09_schema if args.v09_schema is not None else source_schema()
+        except (OSError, ValueError) as error:
+            parser.error(f"{error}; pass --v09-schema")
+        if schema < SCHEMAS["0.8.0"]:
+            parser.error(f"0.9.0 schema {schema} is older than the 0.8.0 schema")
+        SCHEMAS["0.9.0"] = schema
     for version, path in paths.items():
         if path.is_dir():
             path = path / ("braindead.exe" if os.name == "nt" else "braindead")
@@ -122,8 +161,9 @@ class Upgrade:
         assert self.agents.read_bytes() == self.custom, "Hand-edited block changed"
         assert managed.startswith(HEADER) and managed.endswith(FOOTER)
         assert block(managed) == template, "Managed block did not upgrade"
-        if previous is not None:
+        if previous is not None and self.version not in GUIDE_MAY_STAY:
             assert block(managed) != previous, f"{self.version} did not migrate guide block"
+        self.guide = "unchanged guide" if block(managed) == previous else "guides"
         self.cli("init", "--agents")
         assert self.agents.read_bytes() == self.custom and self.claude.read_bytes() == managed
 
@@ -175,6 +215,7 @@ class Upgrade:
         if not changed:
             assert self.cache is not None and self.cache_snapshot is not None
         self.index(self.scripts if changed else 0, "upgraded" if changed else "loaded")
+        self.cache_action = "cache rebuilt" if changed else "cache reused"
         caches = list(self.home.rglob("*.cache"))
         assert len(caches) == 1 and not list(self.game.rglob("*.cache")), caches
         self.cache = self.cache or caches[0]
@@ -254,7 +295,8 @@ class Upgrade:
         assert self.stored == self.memory_files(), "A memory file was rewritten"
         print(
             f"PASS {version}: six memories, IDs, bytes, votes, links, source states, "
-            f"guides, scope isolation, incremental index and warm start (schema {self.schema})"
+            f"{self.guide}, scope isolation, incremental index and warm start "
+            f"(schema {self.schema}, {self.cache_action})"
             + (", 15 private events" if self.trace else ""),
             flush=True,
         )

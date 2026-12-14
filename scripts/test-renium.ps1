@@ -40,14 +40,186 @@ function Invoke-SmokeFailure([string] $Program, [string[]] $Arguments) {
     return [pscustomobject]@{ Code = $code; Stdout = ($stdout -join "`n"); Stderr = ($stderr -join "`n") }
 }
 
+# Run mutations once. Compare reads and rejected requests against
+# the standalone CLI on the same isolated store, including the error message.
+function Invoke-LibraryCommand {
+    param([string[]] $Arguments, [hashtable] $Data, [string] $Game = $first,
+          [switch] $Write, [switch] $Reject)
+    if ($null -ne $Data) {
+        $json = ConvertTo-Json -InputObject $Data -Compress -Depth 10
+        # Legacy native passing strips quotes and splits quoted JSON values at
+        # spaces. Compact JSON only has spaces inside strings (e.g. Game B).
+        if ($PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy') {
+            $json = $json.Replace(' ', '\u0020').Replace('"', '\"')
+        }
+        $Arguments += @('--data', $json)
+    }
+    $pluginArgs = @('--project', (Join-Path $Game 'renium.project.jsonc'), 'braindead') + $Arguments
+    $cliArgs = @('--root', $Game, '--json') + $Arguments
+    if ($Reject) {
+        $pluginError = Invoke-SmokeFailure $rbx $pluginArgs
+        $cliError = Invoke-SmokeFailure $cli $cliArgs
+        $reason = ConvertFrom-Json -InputObject $cliError.Stderr
+        $pluginMessage = $pluginError.Stderr
+        if ($pluginMessage.TrimStart().StartsWith('{')) {
+            $pluginMessage = (ConvertFrom-Json -InputObject $pluginMessage).error
+        }
+        if ($pluginError.Stdout -or $cliError.Stdout -or $reason.code -ne 'request_failed' -or
+            -not $reason.message -or -not $pluginMessage.Contains($reason.message)) {
+            throw "Different rejection for $Arguments. $($pluginError.Stderr) / $($cliError.Stderr)"
+        }
+        return
+    }
+    $result = Invoke-SmokeJson $rbx $pluginArgs
+    $actual = ConvertTo-Json -InputObject $result -Depth 30 -Compress
+    if ($actual -match '"(owner|grants|access)":') { throw 'Exposed library ACL.' }
+    if (-not $Write) {
+        $direct = Invoke-SmokeJson $cli $cliArgs
+        if ($actual -cne (ConvertTo-Json -InputObject $direct -Depth 30 -Compress)) {
+            throw "Renium and CLI disagree on $Arguments."
+        }
+    }
+    return $result
+}
+
+function Test-ReniumLibrary {
+    # Two synthetic 4x4 RGB PNGs. No external files or image services.
+    $blue = Join-Path $first 'blue tile.png'
+    $red = Join-Path $first 'red.png'
+    [IO.File]::WriteAllBytes($blue, [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGMQDC2HIwbiOABhAw3RJZdmCgAAAABJRU5ErkJggg=='))
+    [IO.File]::WriteAllBytes($red, [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGMoNxaEIwbiOAA2gwuxUS1XXAAAAABJRU5ErkJggg=='))
+    $blueHash = (Get-FileHash -LiteralPath $blue -Algorithm SHA256).Hash
+    $redHash = (Get-FileHash -LiteralPath $red -Algorithm SHA256).Hash
+    $import = @('asset', '--action', 'import', '--path', 'blue tile.png')
+    $asset = Invoke-LibraryCommand ($import + @('--scope', 'project')) -Write -Data @{
+        name = 'HarborTile'; tags = @('harbor'); description = 'Synthetic tile'
+    }
+    $id = $asset.id
+    $get = @('asset', '--action', 'get', '--id', $id)
+    $v1 = Invoke-LibraryCommand $get
+    $similar = Invoke-LibraryCommand @('asset', '--action', 'similar', '--path', 'blue tile.png')
+    if (-not $id -or $v1.name -ne 'HarborTile' -or $v1.version.sha256 -ne $blueHash -or
+        $v1.scope -ne 'project' -or $similar.items[0].id -ne $id) { throw 'Wrong imported image or match.' }
+
+    $v2 = Invoke-LibraryCommand @('asset', '--action', 'import', '--id', $id, '--path', 'red.png') -Write
+    $history = Invoke-LibraryCommand @('asset', '--action', 'history', '--id', $id)
+    $old = Invoke-LibraryCommand $get -Data @{version = 1}
+    if ($v2.sha256 -ne $redHash -or $history.active -ne 2 -or $history.items.Count -ne 2 -or
+        $old.version.sha256 -ne $blueHash) { throw 'Asset history lost an original.' }
+    $activate = @('asset', '--action', 'activate', '--id', $id)
+    Invoke-LibraryCommand $activate -Data @{version = 99} -Reject
+    $null = Invoke-LibraryCommand $activate -Data @{version = 1} -Write
+    $restore = @('asset', '--action', 'restore', '--id', $id, '--path')
+    $null = Invoke-LibraryCommand ($restore + 'copy.png') -Write
+    $null = Invoke-LibraryCommand @('asset', '--action', 'preview', '--id', $id, '--path', 'thumb.png') -Write
+    Invoke-LibraryCommand ($restore + 'red.png') -Reject
+    Invoke-LibraryCommand ($restore + '../escape.png') -Reject
+    $thumb = [IO.File]::ReadAllBytes((Join-Path $first 'thumb.png'))
+    if ((Get-FileHash -LiteralPath (Join-Path $first 'copy.png')).Hash -ne $blueHash -or
+        (Get-FileHash -LiteralPath $red).Hash -ne $redHash -or (Test-Path -LiteralPath (Join-Path $sandbox 'escape.png')) -or
+        [BitConverter]::ToString($thumb, 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw 'Unsafe or incorrect image output.' }
+
+    $save = @('style', '--action', 'save', '--area', 'shop', '--component', 'buttons')
+    $rules = @{colors = @{accent = '#115577'}; layout = @{gap = 8}}
+    $design = @{name = 'HarborButtons'; rules = $rules; assets = @($id); active = $true}
+    $style = Invoke-LibraryCommand ($save + @('--scope', 'project')) -Data $design -Write
+    $panel = Invoke-LibraryCommand @('style', '--action', 'save', '--component', 'panels') -Write -Data @{
+        name = 'Slate'; rules = @{layout = @{gap = 4}}
+    }
+    $resolved = Invoke-LibraryCommand @('style', '--action', 'resolve', '--area', 'shop', '--component', 'buttons')
+    $mix = Invoke-LibraryCommand @('style', '--action', 'compose', '--area', 'menu') -Write -Data @{
+        components = @{buttons = $style.id; panels = $panel.id}
+    }
+    $viaMix = Invoke-LibraryCommand @('style', '--action', 'resolve', '--style', $mix.id, '--component', 'panels')
+    $brief = Invoke-LibraryCommand @('brief', '--style', $style.id, '--query', 'colors', '--budget', '1200')
+    if ($resolved.id -ne $style.id -or $resolved.rules.colors.accent -ne '#115577' -or
+        $resolved.assets -notcontains $id -or $viaMix.id -ne $panel.id -or $viaMix.via -ne $mix.id -or
+        $brief.design.id -ne $style.id -or $brief.estimated_tokens -gt 1200) { throw 'Style selection or composition failed.' }
+
+    Invoke-LibraryCommand ($import + @('--scope', 'global')) -Reject
+    Invoke-LibraryCommand ($save + @('--scope', 'global')) -Data $design -Reject
+    Invoke-LibraryCommand ($import + @('--data', '[]')) -Reject
+    Invoke-LibraryCommand $save -Data @{name = 'Bad'; rules = $rules; unknown = 1} -Reject
+    # Reverse the direction too. Both private defaults must be readable by the owner.
+    $private = Invoke-SmokeJson $cli @('--root', $first, '--json', 'asset', '--action', 'import', '--path', 'red.png')
+    $privateImage = Invoke-LibraryCommand @('asset', '--action', 'get', '--id', $private.id)
+    $privatePanel = Invoke-LibraryCommand @('style', '--action', 'get', '--id', $panel.id)
+    if ($privateImage.scope -ne 'private' -or $privatePanel.scope -ne 'private' -or
+        $privateImage.version.sha256 -ne $redHash) { throw 'Expected intact private defaults.' }
+
+    foreach ($record in @(
+        @{cmd = 'asset'; id = $id; hidden = $private.id; name = 'HarborTile'},
+        @{cmd = 'style'; id = $style.id; hidden = $panel.id; name = 'HarborButtons'}
+    )) {
+        $cmd = $record.cmd
+        $read = @($cmd, '--action', 'get', '--id', $record.id)
+        $grant = @($cmd, '--action', 'grant', '--id', $record.id)
+        # The private composition can also contain the name of its linked style.
+        $search = @($cmd, '--action', 'search', '--query', $record.name, '--scope', 'project', '--limit', '1', '--offset', '0')
+        $hits = Invoke-LibraryCommand $search
+        $known = Invoke-LibraryCommand ($search + @('--known', $record.id))
+        $hidden = Invoke-LibraryCommand $search -Game $second
+        if ($hits.items[0].id -ne $record.id -or $hits.partial -or $known.items.Count -or $hidden.items.Count) {
+            throw "Unexpected $cmd search or visibility."
+        }
+        Invoke-LibraryCommand $read -Game $second -Reject
+        Invoke-LibraryCommand ($grant + @('--scope', 'global')) -Reject
+        Invoke-LibraryCommand @($cmd, '--action', 'grant', '--id', $record.hidden) -Data @{global = $true} -Reject
+        $null = Invoke-LibraryCommand $grant -Data @{project = $second} -Write
+        $visible = Invoke-LibraryCommand $read -Game $second
+        if ($visible.id -ne $record.id -or $visible.scope -ne 'project') { throw "Wrong $cmd grant." }
+        Invoke-LibraryCommand $grant -Game $second -Data @{global = $true} -Reject
+        Invoke-LibraryCommand @($cmd, '--action', 'get', '--id', $record.hidden) -Game $second -Reject
+        $null = Invoke-LibraryCommand $grant -Data @{global = $true} -Write
+        $globalView = Invoke-LibraryCommand $read -Game $second
+        if ($globalView.scope -ne 'global') { throw "Explicit global $cmd grant failed." }
+    }
+    Write-Output 'Passed Renium asset and style commands, CLI parity, versioning, composition and access checks.'
+
+    $vault = Join-Path $sandbox 'Offline Vault'
+    $folder = Join-Path $vault 'approved'
+    $null = New-Item -ItemType Directory -Path $folder
+    [IO.File]::WriteAllText((Join-Path $folder 'Slots.md'), "# VaultSlots`nUse eight slots.`n![[tile.png]]")
+    [IO.File]::WriteAllText((Join-Path $vault 'Excluded.md'), "Do not import this note.")
+    Copy-Item -LiteralPath $blue -Destination (Join-Path $folder 'tile.png')
+    $options = @{folder = 'approved'}
+    $preview = Invoke-LibraryCommand @('obsidian', '--path', $vault, '--action', 'preview') -Data $options
+    if ($preview.scope -ne 'private' -or $preview.summary.notes -ne 1 -or $preview.summary.attachments -ne 1) {
+        throw 'Vault selection or default scope failed.'
+    }
+    $apply = @('obsidian', '--path', $vault, '--action', 'import')
+    $imported = Invoke-LibraryCommand $apply -Data $options -Write
+    $again = Invoke-LibraryCommand $apply -Data $options -Write
+    $moves = @($imported.items | Where-Object { $_.kind -eq 'note' })
+    if ($imported.summary.conflicts -or $again.summary.created -or $again.summary.updated -or
+        $again.summary.unchanged -ne 2 -or $moves.Count -ne 1) {
+        throw 'Unexpected changes after importing or repeating a vault import.'
+    }
+    $note = Invoke-LibraryCommand @('get', '--id', $moves[0].id)
+    if ($note.scope -ne 'private' -or $note.text -notmatch 'eight slots') { throw 'Wrong imported note.' }
+    $searchArgs = @('search', '--query', 'VaultSlots', '--detail', 'ids', '--offset', '0', '--budget', '250')
+    $ids = Invoke-LibraryCommand $searchArgs
+    $skip = Invoke-LibraryCommand ($searchArgs + @('--known', $moves[0].id))
+    if ($ids.results[0].id -ne $moves[0].id -or $skip.results.Count) { throw 'Search did not honor known IDs.' }
+    foreach ($tool in @('graph', 'impact', 'code')) {
+        $page = Invoke-LibraryCommand @($tool, '--path', 'Prices.luau', '--budget', '150')
+        if ($page.estimated_tokens -gt 150 -or $page.budget -ne 150) { throw "Wrong $tool budget." }
+    }
+    $empty = Invoke-LibraryCommand @('search', '--query', 'VaultSlots') -Game $second
+    if ($empty.total) { throw 'Private vault material crossed projects.' }
+    Write-Output 'Passed Renium and CLI vault preview, scoped import, idempotency and privacy checks.'
+}
+
 $oldPluginHome = $env:RENIUM_PLUGIN_HOME
 $oldMemoryHome = $env:BRAINDEAD_HOME
+$oldPlace = $env:RENIUM_PLACE
 $temporary = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
 $name = 'braindead-smoke-' + [guid]::NewGuid().ToString('N')
 $sandbox = (New-Item -ItemType Directory -Path (Join-Path $temporary $name)).FullName
 try {
     $env:RENIUM_PLUGIN_HOME = Join-Path $sandbox 'plugins'
     $env:BRAINDEAD_HOME = Join-Path $sandbox 'memory'
+    $env:RENIUM_PLACE = $null
     $first = Join-Path $sandbox 'Game A'
     $second = Join-Path $sandbox 'Game B'
     $config = Join-Path $first 'renium.project.jsonc'
@@ -243,12 +415,22 @@ try {
         Write-Output 'Passed plan paging with --limit and --offset, bound checks and CLI cross-check.'
         Write-Output 'Passed private offline trace import and timeline.'
         Write-Output 'Passed change impact, audit and budgeted context through Renium.'
+
+        # Older releases lack both commands. A broken 0.9 manifest must fail.
+        $manifest = Get-Content -Raw -LiteralPath (Join-Path $package 'renium-plugin.json') | ConvertFrom-Json
+        if ((Invoke-SmokeCommand $cli @('--version')) -ne "braindead $($manifest.version)") {
+            throw 'Package manifest and CLI versions differ.'
+        }
+        if ([version]($manifest.version -split '-')[0] -ge [version]'0.9.0') {
+            Test-ReniumLibrary
+        }
     } finally {
         Pop-Location
     }
 } finally {
     $env:RENIUM_PLUGIN_HOME = $oldPluginHome
     $env:BRAINDEAD_HOME = $oldMemoryHome
+    $env:RENIUM_PLACE = $oldPlace
     $resolved = (Resolve-Path -LiteralPath $sandbox).ProviderPath
     if ($resolved -ne (Join-Path $temporary $name)) { throw "Unexpected temporary directory $resolved" }
     Remove-Item -LiteralPath $resolved -Recurse -Force

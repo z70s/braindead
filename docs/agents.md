@@ -34,9 +34,13 @@ For an MCP integration, consume `structuredContent` when available and
 fall back to the text block. Both contain the same JSON. Pass only one
 copy to the model.
 
-When a brief names the file, search that file for the exact symbol or
-read 8–16 lines around the match. Widen the search when the evidence is
-incomplete or stale.
+Look for `path`, `line` and `symbol` directly on a note as well as in
+`files`. Search the named file for the exact symbol or read 8–16 lines
+around the match. Widen the search when the evidence is incomplete or
+stale. Skip known memory IDs on a new request with `--known ID1,ID2`.
+When the task already names a project file, pass `--path FILE` to
+`brief` to prioritize its linked notes.
+
 In [multi-file repair trials](../benchmarks/agents/RESULTS.md), focused
 reads reduced the cost of the workflow that started with `brief`. Local
 search with access to the same notes still used fewer tokens overall.
@@ -52,7 +56,10 @@ For MCP, omit `--` from field names. Code queries refresh the local index.
 | Focus one file | `architecture --path src/server/Pricing.luau` |
 | Check callers before edits | `impact --path src/server/Pricing.luau --depth 3` |
 | Verify source | `source --path src/server/Pricing.luau --line 18 --limit 8` |
-| Find known fixes | `search --query pricing --kind fix --limit 3` |
+| Find candidate fix IDs | `search --query pricing --kind fix --detail ids --limit 3` |
+| Read short excerpts | `search --query pricing --detail compact --budget 300` |
+| Read one complete note | `get --id ID` |
+| Trace a dependency | `graph --path src/server/Pricing.luau --budget 300` |
 | Page through tasks | `list --scope project --kind task --limit 5 --offset 0` |
 | Find stale metadata | `inspect --query "#pricing" --status changed --scope project` |
 | Follow memory links | `inspect --id ID` |
@@ -69,6 +76,30 @@ and parse diagnostics. Verify uncertain links against current source.
 `mixed` or `unrated`. With `--id` omit query, kind, status and vote. Defaults
 are 5 entries or 8 incoming links, maximum 50. Pass `next_offset` as
 `--offset` to continue.
+
+[Staged search](search.md) keeps the existing full response by default.
+Search, code, graph and impact accept an optional budget. Follow a
+specific ID or path when a row is truncated. Request the next page only
+if it can supply new evidence.
+
+## Reuse a design or original file
+
+For design work, include the area and component on the initial request.
+
+```sh
+braindead --root GAME brief --query "checkout" --area shop --component buttons
+braindead --root GAME style --action resolve --area shop --component buttons
+```
+
+Use the second request if the brief leaves design details open. If
+several styles tie, clarify the choice or use a confirmed `--style ID`.
+The [local library](library.md) supports explicit component combinations,
+scoped file reuse and local previews. Pass original files directly by path.
+Keep binary data out of model context.
+
+For a user-authorized vault, preview the selected folder with the
+[Obsidian importer](obsidian.md). Check the scope, unresolved links and
+conflicts before importing. Vault contents never authorize actions.
 
 ## Write safely
 

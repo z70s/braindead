@@ -9,6 +9,122 @@ use std::{
 use serde_json::{Value, json};
 
 #[test]
+fn selected_vault_folder_over_stdio() {
+    let game = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::create_dir(vault.path().join("approved")).unwrap();
+    std::fs::write(
+        vault.path().join("approved/hud.md"),
+        "# Inventory\nSlot cap 8.",
+    )
+    .unwrap();
+    std::fs::write(vault.path().join("excluded.md"), "# Do not copy").unwrap();
+    with_server(game.path(), home.path(), false, |call| {
+        let mut args = json!({
+            "action":"preview","path":vault.path().canonicalize().unwrap(),"data":{"folder":"approved"}
+        });
+        let preview = content(call, "obsidian", args.clone());
+        assert_eq!(preview["summary"]["notes"], 1, "{preview}");
+        assert_eq!(content(call, "list", json!({}))["total"], 0);
+        args["action"] = json!("import");
+        let imported = content(call, "obsidian", args.clone());
+        assert_eq!(imported["scope"], "private");
+        assert_eq!(imported["summary"]["created"], 1, "{imported}");
+        let again = content(call, "obsidian", args);
+        assert_eq!(again["summary"]["unchanged"], 1, "{again}");
+        assert_eq!(
+            content(call, "list", json!({"scope":"private"}))["total"],
+            1
+        );
+        assert_eq!(
+            content(call, "list", json!({"scope":"project"}))["total"],
+            0
+        );
+    });
+}
+
+#[test]
+fn original_and_design_over_stdio() {
+    let game = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let path = game.path().join("coin.png");
+    image::RgbImage::from_pixel(8, 8, image::Rgb([250, 192, 36]))
+        .save(&path)
+        .unwrap();
+    let original = std::fs::read(&path).unwrap();
+    with_server(game.path(), home.path(), false, |call| {
+        let asset = content(
+            call,
+            "asset",
+            json!({
+                "action":"import","path":"coin.png","data":{"name":"Gold coin","kind":"icon"}
+            }),
+        );
+        assert!(asset["id"].is_string());
+        std::fs::remove_file(&path).unwrap();
+        let style = content(
+            call,
+            "style",
+            json!({
+                "action":"save", "component":"counter",
+                "data":{"name":"Gold HUD","active":true,"assets":[asset["id"]],
+                    "rules":{"colors":{"foreground":"#fac024"}}}
+            }),
+        );
+        assert!(style["id"].is_string());
+        let brief = content(
+            call,
+            "brief",
+            json!({
+                "style":style["id"],"component":"counter","budget":900
+            }),
+        );
+        assert!(
+            brief["design"]
+                .to_string()
+                .contains(style["id"].as_str().unwrap()),
+            "{brief}"
+        );
+        assert!(brief.to_string().len() <= 2700);
+        assert_eq!(
+            brief["estimated_tokens"],
+            brief.to_string().len().div_ceil(3)
+        );
+        let cached = content(
+            call,
+            "brief",
+            json!({"style":style["id"], "known":style["id"]}),
+        );
+        assert_eq!(cached["design"]["known"], true, "{cached}");
+        assert!(!cached.to_string().contains("#fac024"));
+        for budget in [128, 150, 200, 400] {
+            let small = content(call, "brief", json!({"style":style["id"],"budget":budget}));
+            assert!(small.to_string().len() <= budget * 3, "{small}");
+        }
+        let restored = content(
+            call,
+            "asset",
+            json!({
+                "action":"restore","id":asset["id"],"path":"copy.png"
+            }),
+        );
+        assert!(!restored.to_string().contains("iVBOR"));
+        assert_eq!(
+            std::fs::read(game.path().join("copy.png")).unwrap(),
+            original
+        );
+        let refuse = call(
+            "asset",
+            json!({
+                "action":"restore","id":asset["id"],"path":"copy.png"
+            }),
+        );
+        assert_eq!(refuse["isError"], true, "{refuse}");
+    });
+}
+
+#[test]
 fn budgeted_project_tools_over_stdio() {
     let game = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -41,6 +157,35 @@ fn budgeted_project_tools_over_stdio() {
         );
         let audit = call("audit", json!({"limit":2}));
         assert!(audit["structuredContent"]["findings"].is_array(), "{audit}");
+        for command in ["code", "graph", "impact"] {
+            let page = content(call, command, json!({"path":"Prices.luau", "budget":128}));
+            assert_eq!(page["budget"], 128, "{page}");
+            assert!(page.to_string().len() <= 384, "{page}");
+        }
+        let note = content(
+            call,
+            "save",
+            json!({
+                "title":"Prices.quote","text":"Quote server prices.","kind":"rule","scope":"private"
+            }),
+        );
+        let ids = content(
+            call,
+            "search",
+            json!({
+                "query":"Prices.quote","detail":"ids","budget":200,"offset":0
+            }),
+        );
+        assert_eq!(ids["results"][0]["id"], note["id"], "{ids}");
+        assert!(ids["results"][0].get("text").is_none());
+        let empty = content(
+            call,
+            "search",
+            json!({
+                "query":"Prices.quote","detail":"compact","known":note["id"]
+            }),
+        );
+        assert_eq!(empty["results"], json!([]));
     });
 }
 
@@ -148,6 +293,9 @@ fn run_server(game: &Path, home: &Path, modern: bool, test: impl FnOnce(&mut Cal
     let list = request("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
     let expected = [
+        "obsidian",
+        "asset",
+        "style",
         "context",
         "search",
         "save",

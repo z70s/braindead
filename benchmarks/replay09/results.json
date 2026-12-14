@@ -1,0 +1,1226 @@
+{
+  "fixture": "context-1",
+  "sha256": "9e60f24788c6ee9dbc1a616ba5ba17cfe6979017e6223d7de855e076ba6c175b",
+  "encoding": "cl100k_base",
+  "binaries": {
+    "direct": null,
+    "baseline": {
+      "version": "braindead 0.8.0",
+      "sha256": "29c9d850d7d215a56706ccf58954400b7259500b3378f9c779f29e65fc32deea"
+    },
+    "candidate": {
+      "version": "braindead 0.9.0",
+      "sha256": "862e93dce6c7d2ae43df35d284c970c48ad8860b68bada2a9c4da78d0878d7c0"
+    }
+  },
+  "local": {
+    "policy": {
+      "budget": 900,
+      "max_get": 3,
+      "max_get_retry": 2,
+      "max_source": 0,
+      "source_limit": 12,
+      "grep_lines": 20,
+      "max_reads": 3,
+      "read_before": 5,
+      "read_lines": 30,
+      "call_overhead": 0
+    },
+    "runs": {
+      "direct": [
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 335,
+          "tool_output": 5345,
+          "tool_per_success": 568.0,
+          "total_per_success": 596.8,
+          "calls": 22,
+          "failed_calls": 0,
+          "no_new_fact": 3,
+          "repeated_commands": 0,
+          "precision": 0.555,
+          "recall": 1.0,
+          "negatives_empty": 1,
+          "negatives": 3,
+          "negative_tokens": 313,
+          "brief_hit": null,
+          "get_response": null,
+          "misses": [
+            "N02",
+            "N03"
+          ]
+        },
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 335,
+          "tool_output": 5345,
+          "tool_per_success": 568.0,
+          "total_per_success": 596.8,
+          "calls": 22,
+          "failed_calls": 0,
+          "no_new_fact": 3,
+          "repeated_commands": 0,
+          "precision": 0.555,
+          "recall": 1.0,
+          "negatives_empty": 1,
+          "negatives": 3,
+          "negative_tokens": 313,
+          "brief_hit": null,
+          "get_response": null,
+          "misses": [
+            "N02",
+            "N03"
+          ]
+        },
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 335,
+          "tool_output": 5345,
+          "tool_per_success": 568.0,
+          "total_per_success": 596.8,
+          "calls": 22,
+          "failed_calls": 0,
+          "no_new_fact": 3,
+          "repeated_commands": 0,
+          "precision": 0.555,
+          "recall": 1.0,
+          "negatives_empty": 1,
+          "negatives": 3,
+          "negative_tokens": 313,
+          "brief_hit": null,
+          "get_response": null,
+          "misses": [
+            "N02",
+            "N03"
+          ]
+        }
+      ],
+      "baseline": [
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 341,
+          "tool_output": 4610,
+          "tool_per_success": 495.1,
+          "total_per_success": 523.9,
+          "calls": 22,
+          "failed_calls": 0,
+          "no_new_fact": 3,
+          "repeated_commands": 0,
+          "precision": 0.9,
+          "recall": 1.0,
+          "negatives_empty": 3,
+          "negatives": 3,
+          "negative_tokens": 191,
+          "brief_hit": {
+            "n": 22,
+            "min": 51,
+            "median": 90.5,
+            "max": 156
+          },
+          "get_response": null,
+          "scope": {
+            "probes": 4,
+            "own": 4,
+            "wrong_game": 0
+          },
+          "diagnostic_get": {
+            "n": 19,
+            "min": 122,
+            "median": 162,
+            "max": 242
+          },
+          "misses": []
+        },
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 341,
+          "tool_output": 4609,
+          "tool_per_success": 495.0,
+          "total_per_success": 523.8,
+          "calls": 22,
+          "failed_calls": 0,
+          "no_new_fact": 3,
+          "repeated_commands": 0,
+          "precision": 0.9,
+          "recall": 1.0,
+          "negatives_empty": 3,
+          "negatives": 3,
+          "negative_tokens": 191,
+          "brief_hit": {
+            "n": 22,
+            "min": 51,
+            "median": 90.5,
+            "max": 156
+          },
+          "get_response": null,
+          "scope": {
+            "probes": 4,
+            "own": 4,
+            "wrong_game": 0
+          },
+          "diagnostic_get": {
+            "n": 19,
+            "min": 122,
+            "median": 163,
+            "max": 245
+          },
+          "misses": []
+        },
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 341,
+          "tool_output": 4612,
+          "tool_per_success": 495.3,
+          "total_per_success": 524.1,
+          "calls": 22,
+          "failed_calls": 0,
+          "no_new_fact": 3,
+          "repeated_commands": 0,
+          "precision": 0.9,
+          "recall": 1.0,
+          "negatives_empty": 3,
+          "negatives": 3,
+          "negative_tokens": 191,
+          "brief_hit": {
+            "n": 22,
+            "min": 51,
+            "median": 90.0,
+            "max": 154
+          },
+          "get_response": null,
+          "scope": {
+            "probes": 4,
+            "own": 4,
+            "wrong_game": 0
+          },
+          "diagnostic_get": {
+            "n": 19,
+            "min": 122,
+            "median": 162,
+            "max": 240
+          },
+          "misses": []
+        }
+      ],
+      "candidate": [
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 341,
+          "tool_output": 4457,
+          "tool_per_success": 479.8,
+          "total_per_success": 508.6,
+          "calls": 22,
+          "failed_calls": 0,
+          "no_new_fact": 3,
+          "repeated_commands": 0,
+          "precision": 0.9,
+          "recall": 1.0,
+          "negatives_empty": 3,
+          "negatives": 3,
+          "negative_tokens": 191,
+          "brief_hit": {
+            "n": 22,
+            "min": 51,
+            "median": 89.5,
+            "max": 155
+          },
+          "get_response": null,
+          "scope": {
+            "probes": 4,
+            "own": 4,
+            "wrong_game": 0
+          },
+          "diagnostic_get": {
+            "n": 19,
+            "min": 122,
+            "median": 161,
+            "max": 240
+          },
+          "misses": []
+        },
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 341,
+          "tool_output": 4447,
+          "tool_per_success": 478.8,
+          "total_per_success": 507.6,
+          "calls": 22,
+          "failed_calls": 0,
+          "no_new_fact": 3,
+          "repeated_commands": 0,
+          "precision": 0.9,
+          "recall": 1.0,
+          "negatives_empty": 3,
+          "negatives": 3,
+          "negative_tokens": 191,
+          "brief_hit": {
+            "n": 22,
+            "min": 53,
+            "median": 91.0,
+            "max": 157
+          },
+          "get_response": null,
+          "scope": {
+            "probes": 4,
+            "own": 4,
+            "wrong_game": 0
+          },
+          "diagnostic_get": {
+            "n": 19,
+            "min": 124,
+            "median": 161,
+            "max": 243
+          },
+          "misses": []
+        },
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 341,
+          "tool_output": 4453,
+          "tool_per_success": 479.4,
+          "total_per_success": 508.2,
+          "calls": 22,
+          "failed_calls": 0,
+          "no_new_fact": 3,
+          "repeated_commands": 0,
+          "precision": 0.9,
+          "recall": 1.0,
+          "negatives_empty": 3,
+          "negatives": 3,
+          "negative_tokens": 191,
+          "brief_hit": {
+            "n": 22,
+            "min": 50,
+            "median": 89.5,
+            "max": 156
+          },
+          "get_response": null,
+          "scope": {
+            "probes": 4,
+            "own": 4,
+            "wrong_game": 0
+          },
+          "diagnostic_get": {
+            "n": 19,
+            "min": 121,
+            "median": 161,
+            "max": 242
+          },
+          "misses": []
+        }
+      ]
+    }
+  },
+  "excerpts": {
+    "policy": {
+      "budget": 900,
+      "max_get": 3,
+      "max_get_retry": 2,
+      "max_source": 3,
+      "source_limit": 12,
+      "grep_lines": 20,
+      "max_reads": 3,
+      "read_before": 5,
+      "read_lines": 30,
+      "call_overhead": 0
+    },
+    "runs": {
+      "direct": [
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 335,
+          "tool_output": 5345,
+          "tool_per_success": 568.0,
+          "total_per_success": 596.8,
+          "calls": 22,
+          "failed_calls": 0,
+          "no_new_fact": 3,
+          "repeated_commands": 0,
+          "precision": 0.555,
+          "recall": 1.0,
+          "negatives_empty": 1,
+          "negatives": 3,
+          "negative_tokens": 313,
+          "brief_hit": null,
+          "get_response": null,
+          "misses": [
+            "N02",
+            "N03"
+          ]
+        },
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 335,
+          "tool_output": 5345,
+          "tool_per_success": 568.0,
+          "total_per_success": 596.8,
+          "calls": 22,
+          "failed_calls": 0,
+          "no_new_fact": 3,
+          "repeated_commands": 0,
+          "precision": 0.555,
+          "recall": 1.0,
+          "negatives_empty": 1,
+          "negatives": 3,
+          "negative_tokens": 313,
+          "brief_hit": null,
+          "get_response": null,
+          "misses": [
+            "N02",
+            "N03"
+          ]
+        },
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 335,
+          "tool_output": 5345,
+          "tool_per_success": 568.0,
+          "total_per_success": 596.8,
+          "calls": 22,
+          "failed_calls": 0,
+          "no_new_fact": 3,
+          "repeated_commands": 0,
+          "precision": 0.555,
+          "recall": 1.0,
+          "negatives_empty": 1,
+          "negatives": 3,
+          "negative_tokens": 313,
+          "brief_hit": null,
+          "get_response": null,
+          "misses": [
+            "N02",
+            "N03"
+          ]
+        }
+      ],
+      "baseline": [
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 756,
+          "tool_output": 6567,
+          "tool_per_success": 732.3,
+          "total_per_success": 761.1,
+          "calls": 38,
+          "failed_calls": 0,
+          "no_new_fact": 19,
+          "repeated_commands": 0,
+          "precision": 0.9,
+          "recall": 1.0,
+          "negatives_empty": 3,
+          "negatives": 3,
+          "negative_tokens": 191,
+          "brief_hit": {
+            "n": 22,
+            "min": 51,
+            "median": 91.0,
+            "max": 154
+          },
+          "get_response": null,
+          "scope": {
+            "probes": 4,
+            "own": 4,
+            "wrong_game": 0
+          },
+          "diagnostic_get": {
+            "n": 19,
+            "min": 123,
+            "median": 162,
+            "max": 242
+          },
+          "misses": []
+        },
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 756,
+          "tool_output": 6573,
+          "tool_per_success": 732.9,
+          "total_per_success": 761.7,
+          "calls": 38,
+          "failed_calls": 0,
+          "no_new_fact": 19,
+          "repeated_commands": 0,
+          "precision": 0.9,
+          "recall": 1.0,
+          "negatives_empty": 3,
+          "negatives": 3,
+          "negative_tokens": 191,
+          "brief_hit": {
+            "n": 22,
+            "min": 49,
+            "median": 91.0,
+            "max": 156
+          },
+          "get_response": null,
+          "scope": {
+            "probes": 4,
+            "own": 4,
+            "wrong_game": 0
+          },
+          "diagnostic_get": {
+            "n": 19,
+            "min": 120,
+            "median": 163,
+            "max": 243
+          },
+          "misses": []
+        },
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 756,
+          "tool_output": 6578,
+          "tool_per_success": 733.4,
+          "total_per_success": 762.2,
+          "calls": 38,
+          "failed_calls": 0,
+          "no_new_fact": 19,
+          "repeated_commands": 0,
+          "precision": 0.9,
+          "recall": 1.0,
+          "negatives_empty": 3,
+          "negatives": 3,
+          "negative_tokens": 191,
+          "brief_hit": {
+            "n": 22,
+            "min": 51,
+            "median": 91.0,
+            "max": 154
+          },
+          "get_response": null,
+          "scope": {
+            "probes": 4,
+            "own": 4,
+            "wrong_game": 0
+          },
+          "diagnostic_get": {
+            "n": 19,
+            "min": 122,
+            "median": 162,
+            "max": 241
+          },
+          "misses": []
+        }
+      ],
+      "candidate": [
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 746,
+          "tool_output": 6354,
+          "tool_per_success": 710.0,
+          "total_per_success": 738.8,
+          "calls": 38,
+          "failed_calls": 0,
+          "no_new_fact": 19,
+          "repeated_commands": 0,
+          "precision": 0.9,
+          "recall": 1.0,
+          "negatives_empty": 3,
+          "negatives": 3,
+          "negative_tokens": 191,
+          "brief_hit": {
+            "n": 22,
+            "min": 54,
+            "median": 89.0,
+            "max": 155
+          },
+          "get_response": null,
+          "scope": {
+            "probes": 4,
+            "own": 4,
+            "wrong_game": 0
+          },
+          "diagnostic_get": {
+            "n": 19,
+            "min": 125,
+            "median": 161,
+            "max": 240
+          },
+          "misses": []
+        },
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 746,
+          "tool_output": 6355,
+          "tool_per_success": 710.1,
+          "total_per_success": 738.9,
+          "calls": 38,
+          "failed_calls": 0,
+          "no_new_fact": 19,
+          "repeated_commands": 0,
+          "precision": 0.9,
+          "recall": 1.0,
+          "negatives_empty": 3,
+          "negatives": 3,
+          "negative_tokens": 191,
+          "brief_hit": {
+            "n": 22,
+            "min": 50,
+            "median": 90.0,
+            "max": 155
+          },
+          "get_response": null,
+          "scope": {
+            "probes": 4,
+            "own": 4,
+            "wrong_game": 0
+          },
+          "diagnostic_get": {
+            "n": 19,
+            "min": 121,
+            "median": 162,
+            "max": 243
+          },
+          "misses": []
+        },
+        {
+          "solved": 10,
+          "tasks": 10,
+          "prompt": 288,
+          "tool_input": 746,
+          "tool_output": 6354,
+          "tool_per_success": 710.0,
+          "total_per_success": 738.8,
+          "calls": 38,
+          "failed_calls": 0,
+          "no_new_fact": 19,
+          "repeated_commands": 0,
+          "precision": 0.9,
+          "recall": 1.0,
+          "negatives_empty": 3,
+          "negatives": 3,
+          "negative_tokens": 191,
+          "brief_hit": {
+            "n": 22,
+            "min": 49,
+            "median": 91.0,
+            "max": 155
+          },
+          "get_response": null,
+          "scope": {
+            "probes": 4,
+            "own": 4,
+            "wrong_game": 0
+          },
+          "diagnostic_get": {
+            "n": 19,
+            "min": 120,
+            "median": 162,
+            "max": 244
+          },
+          "misses": []
+        }
+      ]
+    }
+  },
+  "catalog": [
+    {
+      "game": "owner",
+      "kind": "asset",
+      "action": "search",
+      "query": "ticket",
+      "exit": 0,
+      "expected": [
+        "Brightport",
+        "Frostgate",
+        "Clifftide"
+      ],
+      "found": [
+        "Brightport",
+        "Clifftide",
+        "Frostgate"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 11,
+      "output": 150,
+      "hit_tokens": [
+        45,
+        48,
+        48
+      ]
+    },
+    {
+      "game": "owner",
+      "kind": "asset",
+      "action": "search",
+      "query": "underwater acoustics",
+      "exit": 0,
+      "expected": [],
+      "found": [],
+      "leaked": false,
+      "passed": true,
+      "input": 17,
+      "output": 12,
+      "hit_tokens": []
+    },
+    {
+      "game": "owner",
+      "kind": "asset",
+      "action": "search",
+      "query": "Brightport",
+      "exit": 0,
+      "expected": [
+        "Brightport"
+      ],
+      "found": [
+        "Brightport"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 12,
+      "output": 56,
+      "hit_tokens": [
+        45
+      ]
+    },
+    {
+      "game": "owner",
+      "kind": "asset",
+      "action": "get",
+      "query": "Brightport",
+      "exit": 0,
+      "expected": [
+        "Brightport"
+      ],
+      "found": [
+        "Brightport"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 20,
+      "output": 217,
+      "hit_tokens": []
+    },
+    {
+      "game": "owner",
+      "kind": "asset",
+      "action": "search",
+      "query": "Frostgate",
+      "exit": 0,
+      "expected": [
+        "Frostgate"
+      ],
+      "found": [
+        "Frostgate"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 12,
+      "output": 59,
+      "hit_tokens": [
+        48
+      ]
+    },
+    {
+      "game": "owner",
+      "kind": "asset",
+      "action": "get",
+      "query": "Frostgate",
+      "exit": 0,
+      "expected": [
+        "Frostgate"
+      ],
+      "found": [
+        "Frostgate"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 22,
+      "output": 221,
+      "hit_tokens": []
+    },
+    {
+      "game": "owner",
+      "kind": "asset",
+      "action": "search",
+      "query": "Clifftide",
+      "exit": 0,
+      "expected": [
+        "Clifftide"
+      ],
+      "found": [
+        "Clifftide"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 14,
+      "output": 59,
+      "hit_tokens": [
+        48
+      ]
+    },
+    {
+      "game": "owner",
+      "kind": "asset",
+      "action": "get",
+      "query": "Clifftide",
+      "exit": 0,
+      "expected": [
+        "Clifftide"
+      ],
+      "found": [
+        "Clifftide"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 21,
+      "output": 221,
+      "hit_tokens": []
+    },
+    {
+      "game": "other",
+      "kind": "asset",
+      "action": "search",
+      "query": "ticket",
+      "exit": 0,
+      "expected": [
+        "Brightport"
+      ],
+      "found": [
+        "Brightport"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 11,
+      "output": 56,
+      "hit_tokens": [
+        45
+      ]
+    },
+    {
+      "game": "other",
+      "kind": "asset",
+      "action": "search",
+      "query": "underwater acoustics",
+      "exit": 0,
+      "expected": [],
+      "found": [],
+      "leaked": false,
+      "passed": true,
+      "input": 17,
+      "output": 12,
+      "hit_tokens": []
+    },
+    {
+      "game": "other",
+      "kind": "asset",
+      "action": "search",
+      "query": "Brightport",
+      "exit": 0,
+      "expected": [
+        "Brightport"
+      ],
+      "found": [
+        "Brightport"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 12,
+      "output": 56,
+      "hit_tokens": [
+        45
+      ]
+    },
+    {
+      "game": "other",
+      "kind": "asset",
+      "action": "get",
+      "query": "Brightport",
+      "exit": 0,
+      "expected": [
+        "Brightport"
+      ],
+      "found": [
+        "Brightport"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 20,
+      "output": 217,
+      "hit_tokens": []
+    },
+    {
+      "game": "other",
+      "kind": "asset",
+      "action": "search",
+      "query": "Frostgate",
+      "exit": 0,
+      "expected": [],
+      "found": [],
+      "leaked": false,
+      "passed": true,
+      "input": 12,
+      "output": 12,
+      "hit_tokens": []
+    },
+    {
+      "game": "other",
+      "kind": "asset",
+      "action": "get",
+      "query": "Frostgate",
+      "exit": 1,
+      "expected": [],
+      "found": [],
+      "leaked": false,
+      "passed": true,
+      "input": 22,
+      "output": 25,
+      "same_as_missing": true,
+      "control_input": 18,
+      "control_output": 21,
+      "hit_tokens": []
+    },
+    {
+      "game": "other",
+      "kind": "asset",
+      "action": "search",
+      "query": "Clifftide",
+      "exit": 0,
+      "expected": [],
+      "found": [],
+      "leaked": false,
+      "passed": true,
+      "input": 14,
+      "output": 12,
+      "hit_tokens": []
+    },
+    {
+      "game": "other",
+      "kind": "asset",
+      "action": "get",
+      "query": "Clifftide",
+      "exit": 1,
+      "expected": [],
+      "found": [],
+      "leaked": false,
+      "passed": true,
+      "input": 21,
+      "output": 24,
+      "same_as_missing": true,
+      "control_input": 18,
+      "control_output": 21,
+      "hit_tokens": []
+    },
+    {
+      "game": "owner",
+      "kind": "style",
+      "action": "search",
+      "query": "ticket",
+      "exit": 0,
+      "expected": [
+        "Brightport",
+        "Frostgate",
+        "Clifftide"
+      ],
+      "found": [
+        "Brightport",
+        "Clifftide",
+        "Frostgate"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 11,
+      "output": 188,
+      "hit_tokens": [
+        62,
+        58,
+        57
+      ]
+    },
+    {
+      "game": "owner",
+      "kind": "style",
+      "action": "search",
+      "query": "underwater acoustics",
+      "exit": 0,
+      "expected": [],
+      "found": [],
+      "leaked": false,
+      "passed": true,
+      "input": 17,
+      "output": 12,
+      "hit_tokens": []
+    },
+    {
+      "game": "owner",
+      "kind": "style",
+      "action": "search",
+      "query": "Brightport",
+      "exit": 0,
+      "expected": [
+        "Brightport"
+      ],
+      "found": [
+        "Brightport"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 12,
+      "output": 73,
+      "hit_tokens": [
+        62
+      ]
+    },
+    {
+      "game": "owner",
+      "kind": "style",
+      "action": "get",
+      "query": "Brightport",
+      "exit": 0,
+      "expected": [
+        "Brightport"
+      ],
+      "found": [
+        "Brightport"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 35,
+      "output": 165,
+      "hit_tokens": []
+    },
+    {
+      "game": "owner",
+      "kind": "style",
+      "action": "search",
+      "query": "Frostgate",
+      "exit": 0,
+      "expected": [
+        "Frostgate"
+      ],
+      "found": [
+        "Frostgate"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 12,
+      "output": 68,
+      "hit_tokens": [
+        57
+      ]
+    },
+    {
+      "game": "owner",
+      "kind": "style",
+      "action": "get",
+      "query": "Frostgate",
+      "exit": 0,
+      "expected": [
+        "Frostgate"
+      ],
+      "found": [
+        "Frostgate"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 29,
+      "output": 159,
+      "hit_tokens": []
+    },
+    {
+      "game": "owner",
+      "kind": "style",
+      "action": "search",
+      "query": "Clifftide",
+      "exit": 0,
+      "expected": [
+        "Clifftide"
+      ],
+      "found": [
+        "Clifftide"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 14,
+      "output": 69,
+      "hit_tokens": [
+        58
+      ]
+    },
+    {
+      "game": "owner",
+      "kind": "style",
+      "action": "get",
+      "query": "Clifftide",
+      "exit": 0,
+      "expected": [
+        "Clifftide"
+      ],
+      "found": [
+        "Clifftide"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 29,
+      "output": 159,
+      "hit_tokens": []
+    },
+    {
+      "game": "other",
+      "kind": "style",
+      "action": "search",
+      "query": "ticket",
+      "exit": 0,
+      "expected": [
+        "Brightport"
+      ],
+      "found": [
+        "Brightport"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 11,
+      "output": 73,
+      "hit_tokens": [
+        62
+      ]
+    },
+    {
+      "game": "other",
+      "kind": "style",
+      "action": "search",
+      "query": "underwater acoustics",
+      "exit": 0,
+      "expected": [],
+      "found": [],
+      "leaked": false,
+      "passed": true,
+      "input": 17,
+      "output": 12,
+      "hit_tokens": []
+    },
+    {
+      "game": "other",
+      "kind": "style",
+      "action": "search",
+      "query": "Brightport",
+      "exit": 0,
+      "expected": [
+        "Brightport"
+      ],
+      "found": [
+        "Brightport"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 12,
+      "output": 73,
+      "hit_tokens": [
+        62
+      ]
+    },
+    {
+      "game": "other",
+      "kind": "style",
+      "action": "get",
+      "query": "Brightport",
+      "exit": 0,
+      "expected": [
+        "Brightport"
+      ],
+      "found": [
+        "Brightport"
+      ],
+      "leaked": false,
+      "passed": true,
+      "input": 35,
+      "output": 165,
+      "hit_tokens": []
+    },
+    {
+      "game": "other",
+      "kind": "style",
+      "action": "search",
+      "query": "Frostgate",
+      "exit": 0,
+      "expected": [],
+      "found": [],
+      "leaked": false,
+      "passed": true,
+      "input": 12,
+      "output": 12,
+      "hit_tokens": []
+    },
+    {
+      "game": "other",
+      "kind": "style",
+      "action": "get",
+      "query": "Frostgate",
+      "exit": 1,
+      "expected": [],
+      "found": [],
+      "leaked": false,
+      "passed": true,
+      "input": 29,
+      "output": 32,
+      "same_as_missing": true,
+      "control_input": 23,
+      "control_output": 26,
+      "hit_tokens": []
+    },
+    {
+      "game": "other",
+      "kind": "style",
+      "action": "search",
+      "query": "Clifftide",
+      "exit": 0,
+      "expected": [],
+      "found": [],
+      "leaked": false,
+      "passed": true,
+      "input": 14,
+      "output": 12,
+      "hit_tokens": []
+    },
+    {
+      "game": "other",
+      "kind": "style",
+      "action": "get",
+      "query": "Clifftide",
+      "exit": 1,
+      "expected": [],
+      "found": [],
+      "leaked": false,
+      "passed": true,
+      "input": 29,
+      "output": 32,
+      "same_as_missing": true,
+      "control_input": 23,
+      "control_output": 26,
+      "hit_tokens": []
+    }
+  ]
+}

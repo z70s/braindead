@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_tag:
-        description: "Expected version, e.g. v0.8.0. Builds archives only."
+        description: "Expected version, e.g. v0.9.0. Builds archives only."
         type: string
         required: true
 
@@ -45,6 +45,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python scripts/package.py --verify-only --tag "$PACKAGE_TAG"
+      - run: python -B -m unittest discover -s scripts -p test_verify_install.py
       - uses: dtolnay/rust-toolchain@stable
       - run: python scripts/notices.py --check
 
@@ -74,6 +75,8 @@ jobs:
       - run: cargo test --locked --target ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }}
       - run: python scripts/package.py --target ${{ matrix.target }} --tag "$PACKAGE_TAG" --out dist
+      - name: Verify and run the installed release archive
+        run: python -B scripts/verify-install.py --target ${{ matrix.target }} --tag "$PACKAGE_TAG" --out dist
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.target }}

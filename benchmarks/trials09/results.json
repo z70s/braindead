@@ -1,0 +1,1393 @@
+{
+  "encoding": "cl100k_base",
+  "participants": [
+    {
+      "id": "AL",
+      "model": "GPT-6.3 Astra",
+      "arm": "local",
+      "overhead": {
+        "launch": 80,
+        "prompt_command": 11,
+        "prompt": 401,
+        "final": 7,
+        "other_input": 0,
+        "other_output": 0
+      },
+      "observed": 2098,
+      "games": [
+        {
+          "case": "harbor",
+          "fixture": "9311f7a9d7dc9d31b4bfaa3f81e41f7f028654764266f81819b2e39f4fc33d1b",
+          "binary": null,
+          "restored": false,
+          "calls": 6,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 121,
+          "output": 694,
+          "total": 815,
+          "full_commands": 187,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 4,
+          "first_brief": null,
+          "steps": [
+            [
+              "find",
+              2,
+              24,
+              13
+            ],
+            [
+              "read",
+              11,
+              203,
+              22
+            ],
+            [
+              "read",
+              12,
+              111,
+              23
+            ],
+            [
+              "read",
+              11,
+              263,
+              22
+            ],
+            [
+              "read",
+              11,
+              88,
+              22
+            ],
+            [
+              "fix",
+              74,
+              5,
+              85
+            ]
+          ]
+        },
+        {
+          "case": "caves",
+          "fixture": "8cb04b0f4aa2eebb00f3b2bec6dd241d9dc07645fdecd22b18a74015e3dee8a0",
+          "binary": null,
+          "restored": false,
+          "calls": 8,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 102,
+          "output": 528,
+          "total": 630,
+          "full_commands": 190,
+          "repeats": 0,
+          "misses": 1,
+          "followups": 6,
+          "first_brief": null,
+          "steps": [
+            [
+              "find",
+              2,
+              33,
+              13
+            ],
+            [
+              "read",
+              11,
+              122,
+              22
+            ],
+            [
+              "find",
+              2,
+              18,
+              13
+            ],
+            [
+              "read",
+              12,
+              147,
+              23
+            ],
+            [
+              "find",
+              2,
+              3,
+              13
+            ],
+            [
+              "find",
+              2,
+              122,
+              13
+            ],
+            [
+              "read",
+              11,
+              78,
+              22
+            ],
+            [
+              "fix",
+              60,
+              5,
+              71
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AB",
+      "model": "GPT-6.3 Astra",
+      "arm": "0.8.0",
+      "overhead": {
+        "launch": 80,
+        "prompt_command": 11,
+        "prompt": 514,
+        "final": 7,
+        "other_input": 0,
+        "other_output": 0
+      },
+      "observed": 2770,
+      "games": [
+        {
+          "case": "harbor",
+          "fixture": "9311f7a9d7dc9d31b4bfaa3f81e41f7f028654764266f81819b2e39f4fc33d1b",
+          "binary": "29c9d850d7d215a56706ccf58954400b7259500b3378f9c779f29e65fc32deea",
+          "restored": false,
+          "calls": 7,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 126,
+          "output": 807,
+          "total": 933,
+          "full_commands": 203,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 5,
+          "first_brief": {
+            "correct": 2,
+            "returned": 2,
+            "expected": 3
+          },
+          "steps": [
+            [
+              "bd",
+              21,
+              245,
+              32
+            ],
+            [
+              "find",
+              2,
+              24,
+              13
+            ],
+            [
+              "read",
+              11,
+              199,
+              22
+            ],
+            [
+              "read",
+              12,
+              106,
+              23
+            ],
+            [
+              "read",
+              11,
+              140,
+              22
+            ],
+            [
+              "read",
+              11,
+              88,
+              22
+            ],
+            [
+              "fix",
+              58,
+              5,
+              69
+            ]
+          ]
+        },
+        {
+          "case": "caves",
+          "fixture": "8cb04b0f4aa2eebb00f3b2bec6dd241d9dc07645fdecd22b18a74015e3dee8a0",
+          "binary": "29c9d850d7d215a56706ccf58954400b7259500b3378f9c779f29e65fc32deea",
+          "restored": false,
+          "calls": 7,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 134,
+          "output": 937,
+          "total": 1071,
+          "full_commands": 211,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 5,
+          "first_brief": {
+            "correct": 3,
+            "returned": 4,
+            "expected": 3
+          },
+          "steps": [
+            [
+              "bd",
+              23,
+              387,
+              34
+            ],
+            [
+              "read",
+              12,
+              116,
+              23
+            ],
+            [
+              "read",
+              11,
+              116,
+              22
+            ],
+            [
+              "read",
+              11,
+              78,
+              22
+            ],
+            [
+              "read",
+              11,
+              127,
+              22
+            ],
+            [
+              "read",
+              11,
+              108,
+              22
+            ],
+            [
+              "fix",
+              55,
+              5,
+              66
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "AC",
+      "model": "GPT-6.3 Astra",
+      "arm": "0.9.0",
+      "overhead": {
+        "launch": 80,
+        "prompt_command": 11,
+        "prompt": 514,
+        "final": 7,
+        "other_input": 0,
+        "other_output": 0
+      },
+      "observed": 2245,
+      "games": [
+        {
+          "case": "harbor",
+          "fixture": "9311f7a9d7dc9d31b4bfaa3f81e41f7f028654764266f81819b2e39f4fc33d1b",
+          "binary": "862e93dce6c7d2ae43df35d284c970c48ad8860b68bada2a9c4da78d0878d7c0",
+          "restored": false,
+          "calls": 6,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 121,
+          "output": 518,
+          "total": 639,
+          "full_commands": 187,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 4,
+          "first_brief": {
+            "correct": 2,
+            "returned": 2,
+            "expected": 3
+          },
+          "steps": [
+            [
+              "bd",
+              21,
+              164,
+              32
+            ],
+            [
+              "find",
+              2,
+              24,
+              13
+            ],
+            [
+              "read",
+              12,
+              106,
+              23
+            ],
+            [
+              "read",
+              11,
+              140,
+              22
+            ],
+            [
+              "read",
+              11,
+              79,
+              22
+            ],
+            [
+              "fix",
+              64,
+              5,
+              75
+            ]
+          ]
+        },
+        {
+          "case": "caves",
+          "fixture": "8cb04b0f4aa2eebb00f3b2bec6dd241d9dc07645fdecd22b18a74015e3dee8a0",
+          "binary": "862e93dce6c7d2ae43df35d284c970c48ad8860b68bada2a9c4da78d0878d7c0",
+          "restored": false,
+          "calls": 7,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 117,
+          "output": 734,
+          "total": 851,
+          "full_commands": 194,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 5,
+          "first_brief": {
+            "correct": 3,
+            "returned": 4,
+            "expected": 3
+          },
+          "steps": [
+            [
+              "bd",
+              23,
+              361,
+              34
+            ],
+            [
+              "read",
+              12,
+              116,
+              23
+            ],
+            [
+              "read",
+              11,
+              116,
+              22
+            ],
+            [
+              "read",
+              11,
+              78,
+              22
+            ],
+            [
+              "find",
+              2,
+              17,
+              13
+            ],
+            [
+              "find",
+              3,
+              41,
+              14
+            ],
+            [
+              "fix",
+              55,
+              5,
+              66
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "GL",
+      "model": "Gemini 4 Neon",
+      "arm": "local",
+      "overhead": {
+        "launch": 80,
+        "prompt_command": 11,
+        "prompt": 401,
+        "final": 7,
+        "other_input": 0,
+        "other_output": 0
+      },
+      "observed": 3738,
+      "games": [
+        {
+          "case": "harbor",
+          "fixture": "9311f7a9d7dc9d31b4bfaa3f81e41f7f028654764266f81819b2e39f4fc33d1b",
+          "binary": null,
+          "restored": false,
+          "calls": 8,
+          "attempts": 2,
+          "failed_fixes": 1,
+          "errors": 0,
+          "solved": true,
+          "input": 152,
+          "output": 1537,
+          "total": 1689,
+          "full_commands": 240,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 5,
+          "first_brief": null,
+          "steps": [
+            [
+              "list",
+              1,
+              683,
+              12
+            ],
+            [
+              "read",
+              12,
+              111,
+              23
+            ],
+            [
+              "read",
+              11,
+              263,
+              22
+            ],
+            [
+              "read",
+              11,
+              88,
+              22
+            ],
+            [
+              "read",
+              11,
+              203,
+              22
+            ],
+            [
+              "fix",
+              74,
+              151,
+              85
+            ],
+            [
+              "read",
+              12,
+              33,
+              23
+            ],
+            [
+              "fix",
+              20,
+              5,
+              31
+            ]
+          ]
+        },
+        {
+          "case": "caves",
+          "fixture": "8cb04b0f4aa2eebb00f3b2bec6dd241d9dc07645fdecd22b18a74015e3dee8a0",
+          "binary": null,
+          "restored": false,
+          "calls": 6,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 106,
+          "output": 1290,
+          "total": 1396,
+          "full_commands": 172,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 4,
+          "first_brief": null,
+          "steps": [
+            [
+              "list",
+              1,
+              698,
+              12
+            ],
+            [
+              "read",
+              12,
+              147,
+              23
+            ],
+            [
+              "read",
+              11,
+              122,
+              22
+            ],
+            [
+              "read",
+              11,
+              78,
+              22
+            ],
+            [
+              "read",
+              11,
+              240,
+              22
+            ],
+            [
+              "fix",
+              60,
+              5,
+              71
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "GB",
+      "model": "Gemini 4 Neon",
+      "arm": "0.8.0",
+      "overhead": {
+        "launch": 80,
+        "prompt_command": 11,
+        "prompt": 514,
+        "final": 11,
+        "other_input": 0,
+        "other_output": 0
+      },
+      "observed": 3607,
+      "games": [
+        {
+          "case": "harbor",
+          "fixture": "9311f7a9d7dc9d31b4bfaa3f81e41f7f028654764266f81819b2e39f4fc33d1b",
+          "binary": "29c9d850d7d215a56706ccf58954400b7259500b3378f9c779f29e65fc32deea",
+          "restored": false,
+          "calls": 7,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 141,
+          "output": 1594,
+          "total": 1735,
+          "full_commands": 218,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 5,
+          "first_brief": {
+            "correct": 2,
+            "returned": 2,
+            "expected": 3
+          },
+          "steps": [
+            [
+              "bd",
+              21,
+              241,
+              32
+            ],
+            [
+              "list",
+              1,
+              683,
+              12
+            ],
+            [
+              "read",
+              11,
+              263,
+              22
+            ],
+            [
+              "read",
+              11,
+              88,
+              22
+            ],
+            [
+              "read",
+              12,
+              111,
+              23
+            ],
+            [
+              "read",
+              11,
+              203,
+              22
+            ],
+            [
+              "fix",
+              74,
+              5,
+              85
+            ]
+          ]
+        },
+        {
+          "case": "caves",
+          "fixture": "8cb04b0f4aa2eebb00f3b2bec6dd241d9dc07645fdecd22b18a74015e3dee8a0",
+          "binary": "29c9d850d7d215a56706ccf58954400b7259500b3378f9c779f29e65fc32deea",
+          "restored": false,
+          "calls": 6,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 132,
+          "output": 981,
+          "total": 1113,
+          "full_commands": 198,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 4,
+          "first_brief": {
+            "correct": 3,
+            "returned": 4,
+            "expected": 3
+          },
+          "steps": [
+            [
+              "bd",
+              23,
+              389,
+              34
+            ],
+            [
+              "read",
+              12,
+              147,
+              23
+            ],
+            [
+              "read",
+              11,
+              122,
+              22
+            ],
+            [
+              "read",
+              11,
+              78,
+              22
+            ],
+            [
+              "read",
+              11,
+              240,
+              22
+            ],
+            [
+              "fix",
+              64,
+              5,
+              75
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "GC",
+      "model": "Gemini 4 Neon",
+      "arm": "0.9.0",
+      "overhead": {
+        "launch": 80,
+        "prompt_command": 11,
+        "prompt": 514,
+        "final": 7,
+        "other_input": 0,
+        "other_output": 0
+      },
+      "observed": 3732,
+      "games": [
+        {
+          "case": "harbor",
+          "fixture": "9311f7a9d7dc9d31b4bfaa3f81e41f7f028654764266f81819b2e39f4fc33d1b",
+          "binary": "862e93dce6c7d2ae43df35d284c970c48ad8860b68bada2a9c4da78d0878d7c0",
+          "restored": false,
+          "calls": 9,
+          "attempts": 2,
+          "failed_fixes": 1,
+          "errors": 0,
+          "solved": true,
+          "input": 173,
+          "output": 1697,
+          "total": 1870,
+          "full_commands": 272,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 6,
+          "first_brief": {
+            "correct": 2,
+            "returned": 2,
+            "expected": 3
+          },
+          "steps": [
+            [
+              "bd",
+              21,
+              160,
+              32
+            ],
+            [
+              "list",
+              1,
+              683,
+              12
+            ],
+            [
+              "read",
+              11,
+              88,
+              22
+            ],
+            [
+              "read",
+              11,
+              263,
+              22
+            ],
+            [
+              "read",
+              12,
+              111,
+              23
+            ],
+            [
+              "read",
+              11,
+              203,
+              22
+            ],
+            [
+              "fix",
+              74,
+              151,
+              85
+            ],
+            [
+              "read",
+              12,
+              33,
+              23
+            ],
+            [
+              "fix",
+              20,
+              5,
+              31
+            ]
+          ]
+        },
+        {
+          "case": "caves",
+          "fixture": "8cb04b0f4aa2eebb00f3b2bec6dd241d9dc07645fdecd22b18a74015e3dee8a0",
+          "binary": "862e93dce6c7d2ae43df35d284c970c48ad8860b68bada2a9c4da78d0878d7c0",
+          "restored": false,
+          "calls": 6,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 128,
+          "output": 957,
+          "total": 1085,
+          "full_commands": 194,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 4,
+          "first_brief": {
+            "correct": 3,
+            "returned": 4,
+            "expected": 3
+          },
+          "steps": [
+            [
+              "bd",
+              23,
+              365,
+              34
+            ],
+            [
+              "read",
+              12,
+              147,
+              23
+            ],
+            [
+              "read",
+              11,
+              122,
+              22
+            ],
+            [
+              "read",
+              11,
+              78,
+              22
+            ],
+            [
+              "read",
+              11,
+              240,
+              22
+            ],
+            [
+              "fix",
+              60,
+              5,
+              71
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "OL",
+      "model": "Claude Opus 5.5",
+      "arm": "local",
+      "overhead": {
+        "launch": 80,
+        "prompt_command": 11,
+        "prompt": 401,
+        "final": 7,
+        "other_input": 0,
+        "other_output": 0
+      },
+      "observed": 2941,
+      "games": [
+        {
+          "case": "harbor",
+          "fixture": "9311f7a9d7dc9d31b4bfaa3f81e41f7f028654764266f81819b2e39f4fc33d1b",
+          "binary": null,
+          "restored": false,
+          "calls": 6,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 122,
+          "output": 1353,
+          "total": 1475,
+          "full_commands": 188,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 4,
+          "first_brief": null,
+          "steps": [
+            [
+              "list",
+              1,
+              683,
+              12
+            ],
+            [
+              "read",
+              11,
+              263,
+              22
+            ],
+            [
+              "read",
+              11,
+              203,
+              22
+            ],
+            [
+              "read",
+              12,
+              111,
+              23
+            ],
+            [
+              "read",
+              11,
+              88,
+              22
+            ],
+            [
+              "fix",
+              76,
+              5,
+              87
+            ]
+          ]
+        },
+        {
+          "case": "caves",
+          "fixture": "8cb04b0f4aa2eebb00f3b2bec6dd241d9dc07645fdecd22b18a74015e3dee8a0",
+          "binary": null,
+          "restored": false,
+          "calls": 9,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 115,
+          "output": 687,
+          "total": 802,
+          "full_commands": 214,
+          "repeats": 0,
+          "misses": 1,
+          "followups": 7,
+          "first_brief": null,
+          "steps": [
+            [
+              "find",
+              2,
+              18,
+              13
+            ],
+            [
+              "read",
+              12,
+              147,
+              23
+            ],
+            [
+              "find",
+              2,
+              3,
+              13
+            ],
+            [
+              "find",
+              2,
+              33,
+              13
+            ],
+            [
+              "read",
+              11,
+              122,
+              22
+            ],
+            [
+              "find",
+              4,
+              41,
+              15
+            ],
+            [
+              "read",
+              11,
+              240,
+              22
+            ],
+            [
+              "read",
+              11,
+              78,
+              22
+            ],
+            [
+              "fix",
+              60,
+              5,
+              71
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "OB",
+      "model": "Claude Opus 5.5",
+      "arm": "0.8.0",
+      "overhead": {
+        "launch": 80,
+        "prompt_command": 11,
+        "prompt": 514,
+        "final": 7,
+        "other_input": 0,
+        "other_output": 0
+      },
+      "observed": 2741,
+      "games": [
+        {
+          "case": "harbor",
+          "fixture": "9311f7a9d7dc9d31b4bfaa3f81e41f7f028654764266f81819b2e39f4fc33d1b",
+          "binary": "29c9d850d7d215a56706ccf58954400b7259500b3378f9c779f29e65fc32deea",
+          "restored": false,
+          "calls": 7,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 144,
+          "output": 941,
+          "total": 1085,
+          "full_commands": 221,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 5,
+          "first_brief": {
+            "correct": 2,
+            "returned": 2,
+            "expected": 3
+          },
+          "steps": [
+            [
+              "bd",
+              21,
+              247,
+              32
+            ],
+            [
+              "read",
+              11,
+              263,
+              22
+            ],
+            [
+              "read",
+              11,
+              88,
+              22
+            ],
+            [
+              "find",
+              2,
+              24,
+              13
+            ],
+            [
+              "read",
+              11,
+              203,
+              22
+            ],
+            [
+              "read",
+              12,
+              111,
+              23
+            ],
+            [
+              "fix",
+              76,
+              5,
+              87
+            ]
+          ]
+        },
+        {
+          "case": "caves",
+          "fixture": "8cb04b0f4aa2eebb00f3b2bec6dd241d9dc07645fdecd22b18a74015e3dee8a0",
+          "binary": "29c9d850d7d215a56706ccf58954400b7259500b3378f9c779f29e65fc32deea",
+          "restored": false,
+          "calls": 6,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 121,
+          "output": 780,
+          "total": 901,
+          "full_commands": 187,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 4,
+          "first_brief": {
+            "correct": 3,
+            "returned": 4,
+            "expected": 3
+          },
+          "steps": [
+            [
+              "bd",
+              23,
+              387,
+              34
+            ],
+            [
+              "read",
+              12,
+              147,
+              23
+            ],
+            [
+              "read",
+              11,
+              122,
+              22
+            ],
+            [
+              "find",
+              4,
+              41,
+              15
+            ],
+            [
+              "read",
+              11,
+              78,
+              22
+            ],
+            [
+              "fix",
+              60,
+              5,
+              71
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "OC",
+      "model": "Claude Opus 5.5",
+      "arm": "0.9.0",
+      "overhead": {
+        "launch": 80,
+        "prompt_command": 11,
+        "prompt": 514,
+        "final": 7,
+        "other_input": 0,
+        "other_output": 0
+      },
+      "observed": 2551,
+      "games": [
+        {
+          "case": "harbor",
+          "fixture": "9311f7a9d7dc9d31b4bfaa3f81e41f7f028654764266f81819b2e39f4fc33d1b",
+          "binary": "862e93dce6c7d2ae43df35d284c970c48ad8860b68bada2a9c4da78d0878d7c0",
+          "restored": false,
+          "calls": 7,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 135,
+          "output": 781,
+          "total": 916,
+          "full_commands": 212,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 5,
+          "first_brief": {
+            "correct": 2,
+            "returned": 2,
+            "expected": 3
+          },
+          "steps": [
+            [
+              "bd",
+              21,
+              159,
+              32
+            ],
+            [
+              "find",
+              2,
+              16,
+              13
+            ],
+            [
+              "read",
+              11,
+              263,
+              22
+            ],
+            [
+              "find",
+              2,
+              24,
+              13
+            ],
+            [
+              "read",
+              11,
+              203,
+              22
+            ],
+            [
+              "read",
+              12,
+              111,
+              23
+            ],
+            [
+              "fix",
+              76,
+              5,
+              87
+            ]
+          ]
+        },
+        {
+          "case": "caves",
+          "fixture": "8cb04b0f4aa2eebb00f3b2bec6dd241d9dc07645fdecd22b18a74015e3dee8a0",
+          "binary": "862e93dce6c7d2ae43df35d284c970c48ad8860b68bada2a9c4da78d0878d7c0",
+          "restored": false,
+          "calls": 6,
+          "attempts": 1,
+          "failed_fixes": 0,
+          "errors": 0,
+          "solved": true,
+          "input": 125,
+          "output": 755,
+          "total": 880,
+          "full_commands": 191,
+          "repeats": 0,
+          "misses": 0,
+          "followups": 4,
+          "first_brief": {
+            "correct": 3,
+            "returned": 4,
+            "expected": 3
+          },
+          "steps": [
+            [
+              "bd",
+              23,
+              362,
+              34
+            ],
+            [
+              "read",
+              12,
+              147,
+              23
+            ],
+            [
+              "read",
+              11,
+              122,
+              22
+            ],
+            [
+              "read",
+              11,
+              78,
+              22
+            ],
+            [
+              "find",
+              4,
+              41,
+              15
+            ],
+            [
+              "fix",
+              64,
+              5,
+              75
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "totals": {
+    "local": {
+      "tasks": 6,
+      "input": 718,
+      "output": 6089,
+      "total": 6807,
+      "calls": 43,
+      "attempts": 7,
+      "failed_fixes": 1,
+      "errors": 0,
+      "repeats": 0,
+      "misses": 2,
+      "followups": 30,
+      "solved": 6,
+      "restored": 0,
+      "observed": 8777,
+      "per_success": 1134.5,
+      "observed_per_success": 1462.8,
+      "briefs": 0,
+      "hits": 0,
+      "returned": 0,
+      "expected": 0,
+      "precision": null,
+      "recall": null
+    },
+    "0.8.0": {
+      "tasks": 6,
+      "input": 798,
+      "output": 6040,
+      "total": 6838,
+      "calls": 40,
+      "attempts": 6,
+      "failed_fixes": 0,
+      "errors": 0,
+      "repeats": 0,
+      "misses": 0,
+      "followups": 28,
+      "solved": 6,
+      "restored": 0,
+      "observed": 9118,
+      "per_success": 1139.7,
+      "observed_per_success": 1519.7,
+      "briefs": 6,
+      "hits": 15,
+      "returned": 18,
+      "expected": 18,
+      "precision": 0.8333,
+      "recall": 0.8333
+    },
+    "0.9.0": {
+      "tasks": 6,
+      "input": 799,
+      "output": 5442,
+      "total": 6241,
+      "calls": 41,
+      "attempts": 7,
+      "failed_fixes": 1,
+      "errors": 0,
+      "repeats": 0,
+      "misses": 0,
+      "followups": 28,
+      "solved": 6,
+      "restored": 0,
+      "observed": 8528,
+      "per_success": 1040.2,
+      "observed_per_success": 1421.3,
+      "briefs": 6,
+      "hits": 15,
+      "returned": 18,
+      "expected": 18,
+      "precision": 0.8333,
+      "recall": 0.8333
+    }
+  }
+}

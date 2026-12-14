@@ -67,6 +67,9 @@ jobs:
       - run: python scripts/package.py --verify-only
       - run: python -B -m unittest discover -s benchmarks/context
       - run: python -B -m unittest discover -s benchmarks/agents
+      - run: python -B -m unittest discover -s benchmarks/replay09
+      - run: python -B -m unittest discover -s benchmarks/trials09
+      - run: python -B -m unittest discover -s scripts -p 'test_*.py'
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: python scripts/notices.py --check

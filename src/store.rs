@@ -408,6 +408,10 @@ impl Store {
         self.ready
     }
 
+    pub(crate) fn local_home(&self) -> &Path {
+        &self.local
+    }
+
     /// Local project data outside both the game and durable memory directories.
     pub fn auxiliary(&self, purpose: &str) -> Result<PathBuf> {
         ensure!(self.ready, "Run braindead init before indexing this game");

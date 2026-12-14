@@ -53,6 +53,13 @@ struct Search {
     kind: Option<Kind>,
     query: String,
     scope: Option<Scope>,
+    offset: Option<usize>,
+    /// Comma-separated memory IDs already present in context.
+    known: Option<String>,
+    /// ids, compact or full.
+    detail: Option<String>,
+    #[schemars(range(min = 128, max = 16000))]
+    budget: Option<usize>,
     #[schemars(range(min = 1, max = 50))]
     limit: Option<u32>,
 }
@@ -150,6 +157,8 @@ struct IndexRequest {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct CodeRequest {
+    #[schemars(range(min = 128, max = 16000))]
+    budget: Option<usize>,
     /// Filters linked notes only.
     scope: Option<Scope>,
     query: Option<String>,
@@ -164,6 +173,12 @@ struct Brief {
     kind: Option<Kind>,
     query: Option<String>,
     path: Option<String>,
+    /// Comma-separated memory IDs already present in context.
+    known: Option<String>,
+    /// Resolve a design only when style, area or component is requested.
+    style: Option<String>,
+    area: Option<String>,
+    component: Option<String>,
     /// Filters memories only.
     scope: Option<Scope>,
     /// Estimated tokens (3 bytes each). Default 900.
@@ -175,8 +190,68 @@ struct Brief {
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct AssetRequest {
+    action: String,
+    id: Option<String>,
+    query: Option<String>,
+    /// Project-relative source or new destination.
+    path: Option<String>,
+    /// New records default to private. Only project records may be granted.
+    scope: Option<Scope>,
+    style: Option<String>,
+    area: Option<String>,
+    component: Option<String>,
+    /// Comma-separated IDs to skip.
+    known: Option<String>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    budget: Option<usize>,
+    /// Metadata only. For grant specify project (absolute root) or global=true.
+    data: Option<BTreeMap<String, serde_json::Value>>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct StyleRequest {
+    action: String,
+    id: Option<String>,
+    query: Option<String>,
+    /// Search verbosity. ids, compact or full.
+    detail: Option<String>,
+    scope: Option<Scope>,
+    style: Option<String>,
+    area: Option<String>,
+    component: Option<String>,
+    known: Option<String>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    budget: Option<usize>,
+    /// Save a name and rules, compose a components map, or grant a project.
+    data: Option<BTreeMap<String, serde_json::Value>>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ObsidianRequest {
+    /// preview or import.
+    action: String,
+    /// Absolute path of the authorized vault.
+    path: String,
+    /// private by default, project only with explicit permission.
+    scope: Option<String>,
+    /// Optional folder relative to the vault root.
+    data: Option<BTreeMap<String, serde_json::Value>>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    budget: Option<usize>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct Impact {
     path: String,
+    #[schemars(range(min = 128, max = 16000))]
+    budget: Option<usize>,
     #[schemars(range(min = 1, max = 32768))]
     depth: Option<usize>,
     limit: Option<usize>,
@@ -271,6 +346,24 @@ impl Memory {
 
 #[tool_router]
 impl Memory {
+    /// Preview or import Markdown and linked files from an explicitly authorized local Obsidian vault.
+    #[tool(annotations(read_only_hint = false))]
+    async fn obsidian(&self, args: Parameters<ObsidianRequest>) -> Result<CallToolResult, String> {
+        self.run("obsidian", args).await
+    }
+
+    /// Local original files. Actions: import, search, get, restore, preview, similar, grant, history, activate. Transfer by path.
+    #[tool(annotations(read_only_hint = false))]
+    async fn asset(&self, args: Parameters<AssetRequest>) -> Result<CallToolResult, String> {
+        self.run("asset", args).await
+    }
+
+    /// Local design rules and linked assets. Actions: save, search, get, resolve, compose, grant.
+    #[tool(annotations(read_only_hint = false))]
+    async fn style(&self, args: Parameters<StyleRequest>) -> Result<CallToolResult, String> {
+        self.run("style", args).await
+    }
+
     /// Explore a project-only dependency neighborhood with impact and uncertainty.
     #[tool(annotations(read_only_hint = true))]
     async fn architecture(&self, args: Parameters<Architecture>) -> Result<CallToolResult, String> {
