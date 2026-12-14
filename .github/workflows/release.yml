@@ -36,15 +36,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require a tagged commit on main
+        if: github.event_name == 'push'
+        run: git merge-base --is-ancestor HEAD origin/main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: python scripts/package.py --verify-only --tag "$PACKAGE_TAG"
-      - name: Require license and third-party notices in the tagged commit
-        run: |
-          git ls-files --error-unmatch LICENSE THIRD_PARTY_NOTICES.txt
-          test -s LICENSE
-          test -s THIRD_PARTY_NOTICES.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - run: python scripts/notices.py --check
 
   build:
     name: build (${{ matrix.target }})
@@ -100,7 +102,7 @@ jobs:
         working-directory: dist
         run: |
           sha256sum -c ./*.sha256
-          cat ./*.sha256 | sort -k2 > SHA256SUMS
+          cat ./*.sha256 | LC_ALL=C sort -k2 > SHA256SUMS
           cat SHA256SUMS
           test "$(wc -l < SHA256SUMS)" -eq 4
       - name: Create draft release
@@ -108,14 +110,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "::error::A release for $GITHUB_REF_NAME already exists; delete the draft and re-run."
+          tags=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$GITHUB_REF_NAME" <<< "$tags"; then
+            echo "::error::A release or draft for $GITHUB_REF_NAME already exists. Review it before retrying."
             exit 1
           fi
           notes_file="docs/releases/${GITHUB_REF_NAME#v}.md"
           notes_args=(--generate-notes)
           if [[ -f "$notes_file" ]]; then
             notes_args=(--notes-file "$notes_file")
+          else
+            echo "::warning::No $notes_file found. Using generated notes."
           fi
           gh release create "$GITHUB_REF_NAME" \
             --draft --verify-tag "${notes_args[@]}" \

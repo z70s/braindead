@@ -93,11 +93,13 @@ nor network access.
 
 1. Set the same version in `Cargo.toml` (`package.version`) and
    `renium-plugin.json` (top-level `"version"`), run `cargo build` so
-   `Cargo.lock` follows, and merge to `main` with CI green.
-2. Verify the versions locally with `python scripts/package.py --verify-only --tag vX.Y.Z`.
+   `Cargo.lock` follows, regenerate notices with `python scripts/notices.py`
+   and merge to `main` with CI green.
+2. Verify the versions, plugin paths and archive documents locally with
+   `python scripts/package.py --verify-only --tag vX.Y.Z`.
 3. Run `git tag vX.Y.Z` and `git push origin vX.Y.Z`.
-4. The release workflow checks that the tag matches both versions and the
-   tagged commit includes both license files. It builds all four targets
+4. The release workflow checks that the tagged commit is on `main`, the tag
+   matches both versions and the notices are current. It builds all four targets
    with `--locked`, runs tests on Windows, Linux and Apple Silicon, packages
    each target, and creates the draft. The draft uses `docs/releases/X.Y.Z.md`
    when available. Otherwise GitHub generates the release notes.
@@ -116,7 +118,7 @@ cargo build --release --locked
 python scripts/package.py                 # host binary from target/release -> dist/
 python scripts/package.py --target aarch64-apple-darwin   # reads target/<triple>/release
 python scripts/package.py --binary path/to/braindead --target x86_64-unknown-linux-musl
-python scripts/package.py --verify-only --tag v0.7.0      # only check versions
+python scripts/package.py --verify-only --tag v0.7.0      # check package inputs
 ```
 
 Use `--out DIR` to change the output directory from `dist/`, `--root DIR`

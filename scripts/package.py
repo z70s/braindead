@@ -90,10 +90,16 @@ def read_versions(root: Path) -> tuple[str, str]:
         raise PackageError(f"missing {plugin_path}") from None
     except (KeyError, TypeError, json.JSONDecodeError) as err:
         raise PackageError(f"cannot read top-level \"version\" from {plugin_path}: {err}") from None
+    if plugin.get("guide") != "AGENTS.md" or plugin.get("executable") != {
+        "windows": ["braindead.exe", "plugin"],
+        "macos": ["braindead", "plugin"],
+        "linux": ["braindead", "plugin"],
+    }:
+        raise PackageError("plugin guide or executable does not match the archive layout")
     return str(cargo_version), str(plugin_version)
 
 
-def verify_versions(root: Path, tag: str | None) -> str:
+def verify_inputs(root: Path, tag: str | None) -> str:
     cargo_version, plugin_version = read_versions(root)
     if not SEMVER.match(cargo_version):
         raise PackageError(f"Cargo.toml version {cargo_version!r} is not X.Y.Z")
@@ -105,6 +111,10 @@ def verify_versions(root: Path, tag: str | None) -> str:
         tag = tag.removeprefix("refs/tags/")
         if tag != f"v{cargo_version}":
             raise PackageError(f"tag {tag!r} does not match version (expected v{cargo_version})")
+    for doc in DOCS:
+        src = root / doc
+        if not src.is_file() or src.stat().st_size == 0:
+            raise PackageError(f"missing or empty {src}")
     return cargo_version
 
 
@@ -147,7 +157,7 @@ def build_archive(archive: Path, members: list[tuple[str, Path, bool]], fmt: str
 
 def package(args: argparse.Namespace) -> Path:
     root = args.root.resolve()
-    version = verify_versions(root, args.tag)
+    version = verify_inputs(root, args.tag)
     target = args.target or host_target()
     if target not in TARGETS:
         raise PackageError(f"unknown target {target!r}; known: {', '.join(TARGETS)}")
@@ -163,11 +173,7 @@ def package(args: argparse.Namespace) -> Path:
         raise PackageError(f"binary not found: {binary} (build with cargo build --release --locked)")
 
     members = [(exe_name, binary, True)]
-    for doc in DOCS:
-        src = root / doc
-        if not src.is_file() or src.stat().st_size == 0:
-            raise PackageError(f"missing or empty {src}")
-        members.append((doc, src, False))
+    members.extend((doc, root / doc, False) for doc in DOCS)
 
     out = args.out if args.out.is_absolute() else root / args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -185,11 +191,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=Path("dist"), help="output directory (default: dist)")
     parser.add_argument("--root", type=Path, default=ROOT, help="repository root (default: this repo)")
     parser.add_argument("--tag", help="also require this git tag to equal v<version>")
-    parser.add_argument("--verify-only", action="store_true", help="only check versions, write nothing")
+    parser.add_argument("--verify-only", action="store_true", help="check versions, plugin and archive documents without building")
     args = parser.parse_args(argv)
     try:
         if args.verify_only:
-            print(f"version {verify_versions(args.root.resolve(), args.tag)} ok")
+            print(f"version {verify_inputs(args.root.resolve(), args.tag)} ok")
             return 0
         archive = package(args)
     except PackageError as err:
