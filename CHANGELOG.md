@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 - **Breaking change.** Removed the browser dashboard and its loopback HTTP
   server. Scripts invoking `braindead dashboard` now exit with code 2.
@@ -31,6 +31,11 @@
 - Keep distinct issues in a full `brief` and avoid truncated follow-up
   queries. Updated agent instructions recommend small, targeted source
   reads. See the [multi-file repair trials](benchmarks/agents/RESULTS.md).
+- Count repeated code locations once in each brief so that other matching
+  lines remain visible.
+- Recheck local sources after acquiring the baseline lock. Select all
+  tests when an affected remote sender has too many candidate receivers
+  for the graph to list.
 
 ## 0.6.0
 

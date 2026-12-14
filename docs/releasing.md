@@ -57,21 +57,37 @@ manual dispatches. It checks the following items.
 - A Linux package smoke test checks the archive layout, the exact contents
   of both license files and the README banner, and the archive checksum.
 
+For a rehearsal, run **Release** manually on the candidate branch with
+`candidate_tag` set to the expected version, including the `v` prefix.
+Download the four workflow artifacts and verify their checksums. A manual
+run builds the same targets as a tag push and skips the draft job. It
+creates no tag or release.
+
 ## Check an in-place upgrade
 
-Use Python 3.11+ and trusted native binaries for all four releases. Pass
-each flag an executable or its extracted directory. The script selects
+Use Python 3.11+ and trusted native binaries for the published releases
+0.3.0 through 0.6.0. Pass each flag an executable or its extracted
+directory, for example `dist/github-v0.6.0/Braindead`. The script selects
 `braindead.exe` on Windows and `braindead` on macOS and Linux.
 
 ```sh
 python scripts/test-upgrade.py --v03 DIR_03 --v04 DIR_04 --v05 DIR_05 --v06 DIR_06
 ```
 
+Before tagging 0.7.0, add the candidate binary with the optional `--v07`
+flag. Its `--version` output must read `braindead 0.7.0`.
+
+```sh
+python scripts/test-upgrade.py --v03 DIR_03 --v04 DIR_04 --v05 DIR_05 --v06 DIR_06 --v07 DIR_07
+```
+
 The test uses a temporary Parcel Shop copy and isolated memory homes.
 It checks all three scopes, stored bytes, IDs, votes, links, source status,
-guide updates, team isolation and private traces. Expect a single cache
-rebuild at each schema change (0.4 and 0.6) and reuse on unchanged scans.
-Each stage prints `PASS`. The test needs neither Studio nor network access.
+guide updates, team and cross-game isolation and private traces from 0.5 on.
+Expect a single cache rebuild at each schema change (0.4, 0.6 and 0.7 with
+schema 4). A warm start in a new process must then reuse every file without
+rewriting the cache. Each stage prints `PASS`. The test needs neither Studio
+nor network access.
 
 ## Cutting a release
 
@@ -100,7 +116,7 @@ cargo build --release --locked
 python scripts/package.py                 # host binary from target/release -> dist/
 python scripts/package.py --target aarch64-apple-darwin   # reads target/<triple>/release
 python scripts/package.py --binary path/to/braindead --target x86_64-unknown-linux-musl
-python scripts/package.py --verify-only --tag v0.6.0      # only check versions
+python scripts/package.py --verify-only --tag v0.7.0      # only check versions
 ```
 
 Use `--out DIR` to change the output directory from `dist/`, `--root DIR`

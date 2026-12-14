@@ -290,6 +290,46 @@ fn changes_select_dependants_and_only_those_are_launched() {
 }
 
 #[test]
+fn a_changed_sender_with_too_many_receivers_cannot_skip_a_failing_listener() {
+    let g = Game::new();
+    let sender = "src/server/Tick.server.luau";
+    write(
+        &g.root(),
+        sender,
+        r#"game:GetService("ReplicatedStorage").Tick:FireAllClients(1)"#,
+    );
+    // One more receiver than graph::MAX_CANDIDATES.
+    for i in 1..=17 {
+        write(
+            &g.root(),
+            &format!("src/client/Listener{i}.client.luau"),
+            r#"game:GetService("ReplicatedStorage").Tick.OnClientEvent:Connect(function() end)"#,
+        );
+    }
+    g.tests_json(json!({"schema":1,"tests":[
+        {"id":"listener","paths":["src/client/Listener1.client.luau"],"check":"ListenerPassed","timeout":5},
+        {"id":"other","paths":["src/Other.luau"],"check":"OtherPassed","timeout":5}]}));
+    assert_eq!(g.run(&[], None)["accepted"], true);
+    write(&g.root(), "src/Other.luau", "return 3");
+    assert_eq!(ids(&g.plan()["selected"]), ["other"]);
+    write(
+        &g.root(),
+        sender,
+        r#"game:GetService("ReplicatedStorage").Tick:FireAllClients(2)"#,
+    );
+    let plan = g.plan();
+    assert_eq!(ids(&plan["selected"]), ["listener", "other"]);
+    assert_eq!(
+        plan["selected"][0]["reasons"][0],
+        "uncertain:ambiguous_remote"
+    );
+    let run = g.run(&[("ListenerPassed", "fail")], None);
+    assert_eq!(run["results"][0]["outcome"], "failed");
+    assert_eq!(run["accepted"], false);
+    assert_eq!(g.plan()["changed_total"], 2);
+}
+
+#[test]
 fn failed_aborted_or_unconfirmed_checks_never_accept() {
     for mode in ["fail", "abort", "unconfirmed"] {
         let g = Game::new();

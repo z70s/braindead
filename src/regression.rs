@@ -1103,6 +1103,17 @@ pub fn plan(store: &Store, idx: &Index, edges: &[Edge], changed: Option<&str>) -
                 }
             }
         }
+        // Above the receiver limit the graph keeps only the sender. A
+        // listener's forward closure cannot see this edge, so fall back to
+        // the full suite if the sender or one of its dependencies changed.
+        if union.iter().any(|e| {
+            e.kind == graph::KIND_REMOTE
+                && e.confidence == graph::AMBIGUOUS
+                && e.to.is_none()
+                && affected.contains_key(&e.from)
+        }) {
+            global.push("uncertain:ambiguous_remote".into());
+        }
     }
 
     let diagnostics: BTreeSet<&str> = idx
@@ -1313,12 +1324,11 @@ pub fn page(mut plan: Value, limit: Option<usize>, offset: Option<usize>) -> Res
 // Accept
 // ---------------------------------------------------------------------------
 
-/// Records the evaluated snapshot as the new baseline. Writes only if the test
-/// configuration and the snapshot evaluated from `idx` still match `digest`.
-pub fn accept(store: &Store, idx: &Index, digest: &str) -> Result<()> {
+/// Records a new baseline only if a fresh scan under the lock matches the plan.
+pub fn accept(store: &Store, planned_idx: &Index, digest: &str) -> Result<()> {
     ensure!(is_hex64(digest), "Expected a plan digest");
-    // Check once before creating any storage, and again under the lock.
-    let (_, snap) = evaluate(store, idx)?;
+    // Reject invalid configuration before creating regression storage.
+    let (_, snap) = evaluate(store, planned_idx)?;
     ensure!(
         snap.uncertain.is_empty() && snap.digest() == digest,
         "Tests, memories or sources changed since this plan, or the snapshot is uncertain"
@@ -1342,8 +1352,10 @@ pub fn accept(store: &Store, idx: &Index, digest: &str) -> Result<()> {
         .write(true)
         .open(&lock_path)?;
     lock.lock()?;
-    // Evaluate under the lock so two acceptances cannot interleave.
-    let (config, snap) = evaluate(store, idx)?;
+    // The sources may have changed during the tests or while waiting for
+    // another acceptance. Use the same fresh index for hashes and edges.
+    let idx = crate::intel::scan(store, false)?;
+    let (config, snap) = evaluate(store, &idx)?;
     ensure!(
         snap.uncertain.is_empty(),
         "Cannot accept an uncertain snapshot: {}",
@@ -1824,6 +1836,24 @@ mod tests {
             ["no_baseline", "uncertain:index_skipped:1"]
         );
         assert!(accept(&g.store, &g.idx(), p["digest"].as_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn acceptance_rechecks_luau_even_when_the_supplied_index_still_matches() {
+        let g = chain();
+        g.accept(&g.plan(None));
+        write(&g.root, "src/Other.luau", "return 3");
+        let p = g.plan(None);
+        assert_eq!(ids(&p["selected"]), ["other"]);
+        let planned_idx = g.idx();
+
+        // Model the edit that happens while the runner waits for the lock.
+        write(&g.root, "src/C.luau", "return 5");
+        let err = accept(&g.store, &planned_idx, p["digest"].as_str().unwrap()).unwrap_err();
+        assert!(err.to_string().contains("changed since this plan"));
+        let next = g.plan(None);
+        assert_eq!(next["baseline"], "accepted");
+        assert_eq!(ids(&next["selected"]), ["a_chain", "other"]);
     }
 
     #[test]

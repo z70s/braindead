@@ -5,6 +5,12 @@ name: Release
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      candidate_tag:
+        description: "Expected version, e.g. v0.7.0. Builds archives only."
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -14,6 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  PACKAGE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.candidate_tag }}
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   # Static CRT: the Windows binary must not need the Visual C++ runtime.
@@ -32,7 +39,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python scripts/package.py --verify-only --tag "$GITHUB_REF_NAME"
+      - run: python scripts/package.py --verify-only --tag "$PACKAGE_TAG"
       - name: Require license and third-party notices in the tagged commit
         run: |
           git ls-files --error-unmatch LICENSE THIRD_PARTY_NOTICES.txt
@@ -66,7 +73,7 @@ jobs:
         if: matrix.test
         run: cargo test --locked --target ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }}
-      - run: python scripts/package.py --target ${{ matrix.target }} --tag "$GITHUB_REF_NAME" --out dist
+      - run: python scripts/package.py --target ${{ matrix.target }} --tag "$PACKAGE_TAG" --out dist
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.target }}
@@ -75,6 +82,7 @@ jobs:
 
   draft:
     name: draft GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
     permissions:

@@ -4,9 +4,9 @@
 
 Braindead connects saved decisions to Luau source, follows dependencies across your game and selects regression checks for the files you change.
 
-On [10 scripted retrieval tasks](#token-cost) with local search, the unreleased `brief` workflow used **35% fewer tokens per solved task** than `context` in 0.3.0, including follow-up calls. In [multi-file repair trials](benchmarks/agents/RESULTS.md), direct lookup with the same project notes cost less.
+On [10 scripted retrieval tasks](#token-cost) with local search, `brief` used **35% fewer tokens per solved task** than `context` in 0.3.0, including follow-up calls. In [multi-file repair trials](benchmarks/agents/RESULTS.md), direct lookup with the same project notes cost less.
 
-[Download 0.6.0](https://github.com/z70s/braindead/releases/tag/v0.6.0) · [Agent guide](docs/agents.md) · [Try Parcel Shop](#try-parcel-shop)
+[Download the latest release](https://github.com/z70s/braindead/releases/latest) · [Agent guide](docs/agents.md) · [Try Parcel Shop](#try-parcel-shop)
 
 ## Set up your game
 
@@ -20,7 +20,7 @@ Run this once in your game directory and again after upgrades.
 braindead init --agents
 ```
 
-This creates project storage and adds [managed instructions](docs/agent-instructions.md) to `AGENTS.md` and `CLAUDE.md`. Use `braindead init` to leave both files untouched. If you're reading an extracted archive, see the [online agent guide](https://github.com/z70s/braindead/blob/v0.6.0/docs/agents.md).
+This creates project storage and adds [managed instructions](docs/agent-instructions.md) to `AGENTS.md` and `CLAUDE.md`. Use `braindead init` to leave both files untouched. If you're reading an extracted archive, see the [online agent guide](https://github.com/z70s/braindead/blob/main/docs/agents.md).
 
 ## Connect your agent
 
@@ -65,7 +65,7 @@ For other stdio clients, launch `braindead --root /path/to/game mcp`. Pass these
 Install the extracted folder with [Renium](https://github.com/Superwheat/renium). Replace the example archive folder and project path with your own.
 
 ```sh
-rbx plugin install ./braindead-0.6.0-windows-x64
+rbx plugin install ./braindead-0.7.0-windows-x64
 rbx --project renium.project.jsonc --output-mode json braindead brief --query "parcel pricing" --budget 900
 ```
 
@@ -116,7 +116,7 @@ Both workflows solved all 10 synthetic Roblox retrieval tasks with the same loca
 | Workflow | Calls | Tokens per solved task |
 | --- | ---: | ---: |
 | 0.3.0 release · `context` | 26 | 761.7 |
-| Unreleased build `f67e4f4` · `brief` | 22 | 495.0 |
+| Build `f67e4f4` · `brief` | 22 | 495.0 |
 
 Requesting source excerpts first took 38 calls and 733.4 tokens per solved task versus 26 calls and 761.6 for the control.
 

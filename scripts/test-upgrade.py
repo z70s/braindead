@@ -2,6 +2,7 @@
 """Verify an offline Parcel Shop upgrade from Braindead 0.3.0 through 0.6.0.
 
 Supply a native executable or an extracted package directory for each release.
+Pass --v07 to continue the same game through 0.7.0 (index schema 4).
 Runs in an isolated temporary directory using only the Python standard library.
 """
 
@@ -16,7 +17,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "examples" / "parcel-shop"
-SCHEMAS = {"0.3.0": 1, "0.4.0": 2, "0.5.0": 2, "0.6.0": 3}
+SCHEMAS = {"0.3.0": 1, "0.4.0": 2, "0.5.0": 2, "0.6.0": 3, "0.7.0": 4}
+OPTIONAL = {"0.7.0"}
+TRACED = {"0.5.0", "0.6.0", "0.7.0"}
 PRICE = "src/server/Pricing.luau"
 CLIENT = "src/client/ShopClient.client.luau"
 START = b"<!-- braindead:memory -->"
@@ -30,10 +33,11 @@ def releases():
     for version in SCHEMAS:
         parser.add_argument(
             "--v" + version.replace(".", "")[:2],
-            dest=version, type=Path, metavar="PATH", required=True,
-            help=f"Braindead {version} binary or extracted directory",
+            dest=version, type=Path, metavar="PATH", required=version not in OPTIONAL,
+            help=f"Braindead {version} binary or extracted directory"
+            + (" (optional)" if version in OPTIONAL else ""),
         )
-    paths = vars(parser.parse_args())
+    paths = {v: p for v, p in vars(parser.parse_args()).items() if p is not None}
     for version, path in paths.items():
         if path.is_dir():
             path = path / ("braindead.exe" if os.name == "nt" else "braindead")
@@ -173,6 +177,12 @@ class Upgrade:
         self.index(1)
         self.index(0)
 
+    def warm_start(self):
+        # A new process must reuse the upgraded cache without rewriting it.
+        before = self.cache.read_bytes()
+        self.index(0)
+        assert self.cache.read_bytes() == before, "Warm start rewrote the cache"
+
     def memories(self, peer):
         assert {n["id"] for n in self.cli("list")["results"]} == set(self.original)
         for scope, keys in self.ids.items():
@@ -214,14 +224,15 @@ class Upgrade:
         if version == "0.3.0":
             self.seed()
         self.incremental_index()
+        self.warm_start()
         peer = {"root": self.work / f"team-{version}", "home": self.work / f"peer-{version}"}
         self.memories(peer)
-        if version in ("0.5.0", "0.6.0"):
+        if version in TRACED:
             self.private_trace(peer)
         assert self.stored == self.memory_files(), "A memory file was rewritten"
         print(
             f"PASS {version}: six memories, IDs, bytes, votes, links, source states, "
-            f"guides, scope isolation and incremental index (schema {self.schema})"
+            f"guides, scope isolation, incremental index and warm start (schema {self.schema})"
             + (", 15 private events" if self.trace else ""),
             flush=True,
         )

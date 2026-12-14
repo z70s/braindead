@@ -157,6 +157,11 @@ A change also reselects tests that depend on unresolved or dynamic
 edges or incomplete syntax trees. Feedback votes alone do not trigger a
 retest. A changed linked fix or its source does.
 
+When a remote has too many possible receivers to list, a change to the
+sender or its dependencies selects the full suite. Look for
+`uncertain:ambiguous_remote`. This prevents a missing edge from hiding
+a listener test. Unrelated changes still use the normal selection rules.
+
 Use `--changed relative/path` for additional changes. A deleted file is
 valid. The flag adds to the detected changes and can only increase the
 selection. Use forward slashes and keep paths within the project.
@@ -177,7 +182,8 @@ acceptance. The baseline is bounded to 64 MiB. The plan reports up to
 200 changed paths, 200 affected files and 16 reasons per test, with totals
 for truncated lists. Remote edges are traversed both ways.
 
-After a successful run the runner rescans and checks that the snapshot
-digest still matches. It writes the new baseline atomically under a lock.
+After a successful run the runner takes the baseline lock, rescans the
+local sources and checks that the snapshot digest still matches. It writes
+the new baseline atomically under the same lock.
 A missing or invalid baseline forces a full selection. Previewing a plan
 can refresh the rebuildable code index but never advances the baseline.

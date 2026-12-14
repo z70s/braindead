@@ -490,6 +490,9 @@ fn code_row(
         row["line"] = json!(line);
     }
     let short = row.clone();
+    // Two branches on one line can produce the same anchor. Count each
+    // displayed location once so repeats don't crowd out later matches.
+    let mut seen = HashSet::new();
     // Without a matching name, name the file's own declarations instead.
     let shown: Vec<_> = if symbols.is_empty() {
         let n = if role == Role::Target { cap } else { 2 };
@@ -497,10 +500,16 @@ fn code_row(
             .symbols
             .iter()
             .filter(|s| public(&s.kind))
+            .filter(|s| seen.insert((&s.name, &s.kind, s.line)))
             .take(n)
             .collect()
     } else {
-        symbols.iter().take(cap).map(|(_, s)| *s).collect()
+        symbols
+            .iter()
+            .map(|(_, s)| *s)
+            .filter(|s| seen.insert((&s.name, &s.kind, s.line)))
+            .take(cap)
+            .collect()
     };
     if !shown.is_empty() {
         row["symbols"] = shown
@@ -509,8 +518,10 @@ fn code_row(
             .collect();
     }
     if !remotes.is_empty() {
+        let mut seen = HashSet::new();
         row["remotes"] = remotes
             .iter()
+            .filter(|(_, r)| seen.insert((&r.name, &r.action, r.line, r.dynamic)))
             .take(cap)
             .map(|(_, r)| {
                 let mut item = json!({"name":r.name,"action":r.action,"line":r.line});
@@ -525,8 +536,10 @@ fn code_row(
             .collect();
     }
     if !requires.is_empty() {
+        let mut seen = HashSet::new();
         row["requires"] = requires
             .iter()
+            .filter(|(_, r)| seen.insert((&r.expr, r.line, r.dynamic)))
             .take(cap)
             .map(|(_, r)| {
                 let mut item = json!({"name":r.expr,"line":r.line});
@@ -1529,6 +1542,32 @@ mod tests {
         // The require edge does not match the task and is not shown.
         assert_eq!(result["graph"], json!([]));
         assert!(!result.to_string().contains("helper"));
+    }
+
+    #[test]
+    fn repeated_anchors_do_not_displace_distinct_locations_or_actions() {
+        let mut f = file("src/Pickup.client.luau");
+        let symbol = json!({"name":"Pickup","kind":"function","line":1,"end_line":1});
+        let remote = json!({"name":"Pickup","action":"FireServer","class":"RemoteEvent","line":2,"dynamic":false});
+        let import = json!({"expr":"script.Parent.Pickup","line":4,"dynamic":false});
+        facts(
+            &mut f,
+            json!({
+                "symbols":[symbol, symbol, {"name":"Pickup","kind":"function","line":5,"end_line":5}],
+                "remotes":[remote, remote,
+                    {"name":"Pickup","action":"OnClientEvent","class":"RemoteEvent","line":2,"dynamic":false},
+                    {"name":"Pickup","action":"FireServer","class":"RemoteEvent","line":3,"dynamic":false}],
+                "requires":[import, import, {"expr":"script.Parent.Pickup","line":6,"dynamic":false}],
+                "diagnostics":[]
+            }),
+        );
+        let (row, _) = code_row(&f, &Query::new("Pickup"), Role::Hit, 3, &HashSet::new());
+        assert_eq!(row["symbols"][1]["line"], 5);
+        assert_eq!(row["remotes"][1]["action"], "OnClientEvent");
+        assert_eq!(row["remotes"][2]["line"], 3);
+        assert_eq!(row["requires"][1]["line"], 6);
+        let (row, _) = code_row(&f, &Query::new(""), Role::Hit, 3, &HashSet::new());
+        assert_eq!(row["symbols"][1]["line"], 5);
     }
 
     #[test]

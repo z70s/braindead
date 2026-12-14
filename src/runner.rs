@@ -458,7 +458,7 @@ pub fn run(store: &Store, changed: Option<&str>) -> Result<Value> {
         warnings.push("The snapshot is uncertain, so the baseline was not accepted.".into());
         "snapshot_uncertain"
     } else {
-        match reverify(store, &digest) {
+        match regression::accept(store, &idx, &digest) {
             Ok(()) => "accepted",
             Err(e) => {
                 warnings.push(format!("Baseline not accepted: {e}"));
@@ -495,22 +495,6 @@ pub fn run(store: &Store, changed: Option<&str>) -> Result<Value> {
         "selected":tests.len(),"skipped":plan["skipped"].as_array().map_or(0, Vec::len),
         "results":results,"summary":summary,"warnings":warnings,
     }))
-}
-
-/// Scans again after all tests and accepts only if the planned digest still holds.
-fn reverify(store: &Store, digest: &str) -> Result<()> {
-    let idx = intel::scan(store, false)?;
-    let edges = mapping::resolve(&store.root, &idx.files);
-    let fresh = regression::plan(store, &idx, &edges, None)?;
-    ensure!(
-        fresh["acceptable"] == true,
-        "the snapshot became uncertain during the run"
-    );
-    ensure!(
-        fresh["digest"] == digest,
-        "tests, memories or sources changed during the run"
-    );
-    regression::accept(store, &idx, digest)
 }
 
 // ---------------------------------------------------------------------------
