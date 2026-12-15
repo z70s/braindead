@@ -17,7 +17,14 @@ use index::{Index, Source};
 use serde_json::{Value, json};
 
 pub fn scan(store: &Store, rebuild: bool) -> Result<Index> {
-    index::build(&store.root, &store.auxiliary("index")?, rebuild)
+    // Regression plans, accepted baselines and runtime observations use
+    // source digests as evidence. Verify the bytes even on a warm cache.
+    let check = if rebuild {
+        index::Check::Rebuild
+    } else {
+        index::Check::Verify
+    };
+    index::build_with(&store.root, &store.auxiliary("index")?, check)
 }
 
 fn excerpt(store: &Store, path: &str, line: usize, limit: usize) -> Result<Value> {
@@ -238,6 +245,90 @@ pub(crate) fn fit_page(
 }
 
 pub fn dispatch(store: &Store, command: &str, args: &Args) -> Result<Value> {
+    let path = args.path.as_deref().map(|p| p.replace('\\', "/"));
+    let scoped_out = matches!(args.scope.as_deref(), Some("project" | "global"));
+    if command == "brief"
+        && let Some(file) = path.as_deref()
+        && (!store.ready()
+            || !std::path::Path::new(file).extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("lua") || ext.eq_ignore_ascii_case("luau")
+            }))
+    {
+        // A selected original or pre-init script is outside the Luau index.
+        // Only a verified discovery result can authorize that exact path.
+        ensure!(!scoped_out, "Not an indexed Luau file in this game");
+        let response = brief::discovery(args)?;
+        let hint = crate::onboard::auto(store, args.query.as_deref(), Some(file))?
+            .filter(|h| h["items"][0]["path"] == file)
+            .context("Not an indexed Luau file or eligible project file in this game")?;
+        return with_onboard(response, hint, args.budget.unwrap_or(900));
+    }
+    let response = retrieve(store, command, args)?;
+    // A verified memory answer already names the relevant sources.
+    // Repeating discovery here defeats the purpose of that fast path.
+    if command != "brief" || response["mode"] == "memory" {
+        return Ok(response);
+    }
+    // Onboarding only contributes private evidence. The ordinary retrieval
+    // result gets first use of the budget and remains usable without a cache.
+    let hint = if scoped_out {
+        Ok(None)
+    } else {
+        crate::onboard::auto(store, args.query.as_deref(), path.as_deref())
+    };
+    match hint {
+        Ok(Some(hint)) => with_onboard(response, hint, args.budget.unwrap_or(900)),
+        Ok(None) => Ok(response),
+        Err(_) => {
+            let mut response = response;
+            response["partial"] = json!(true);
+            estimate(response)
+        }
+    }
+}
+
+pub(crate) fn estimate(mut response: Value) -> Result<Value> {
+    loop {
+        let tokens = serde_json::to_vec(&response)?.len().div_ceil(3);
+        if response["estimated_tokens"] == tokens {
+            return Ok(response);
+        }
+        response["estimated_tokens"] = json!(tokens);
+    }
+}
+
+fn with_onboard(mut response: Value, mut hint: Value, budget: usize) -> Result<Value> {
+    if hint["select_root"] != true {
+        let Some(items) = hint.get_mut("items").and_then(Value::as_array_mut) else {
+            return Ok(response);
+        };
+        items.retain(|item| {
+            item["path"].is_string()
+                && !["files", "memories", "tests"].iter().any(|key| {
+                    response[*key]
+                        .as_array()
+                        .is_some_and(|rows| rows.iter().any(|row| row["path"] == item["path"]))
+                })
+        });
+        if items.is_empty() {
+            return Ok(response);
+        }
+    }
+    if hint["partial"] == true || hint["select_root"] == true {
+        response["partial"] = json!(true);
+    }
+    response["onboard"] = hint;
+    // Reserve all digits the final estimate may use. A tiny budget can
+    // still return the original brief even when a hint would not fit.
+    response["estimated_tokens"] = json!(budget);
+    if serde_json::to_vec(&response)?.len() > budget * 3 {
+        response.as_object_mut().unwrap().remove("onboard");
+        response["partial"] = json!(true);
+    }
+    estimate(response)
+}
+
+fn retrieve(store: &Store, command: &str, args: &Args) -> Result<Value> {
     let query = args.query.as_deref().unwrap_or_default();
     ensure!(query.len() <= 1024, "Query too long");
     if command == "source" {
@@ -254,15 +345,34 @@ pub fn dispatch(store: &Store, command: &str, args: &Args) -> Result<Value> {
         .filter(|_| command == "brief")
         .map(|p| p.replace('\\', "/"));
     let path = normalized.as_deref().or(args.path.as_deref());
-    if command == "brief" && !store.ready() && path.is_none() {
+    if command == "brief" && !store.ready() {
         let idx = Index {
             files: Vec::new(),
             stats: json!({}),
-            warnings: vec!["Global memory only. Run braindead init to include this game.".into()],
+            warnings: vec![
+                "Only global notes before init. Run braindead init to index code.".into(),
+            ],
         };
-        return brief::run(store, &idx, &[], args, args.budget.unwrap_or(900));
+        return brief::run(store, &idx, &[], args, args.budget.unwrap_or(900), None);
     }
-    let mut idx = scan(store, args.rebuild.unwrap_or(false))?;
+    let mut previous = None;
+    if command == "brief"
+        && !args.rebuild.unwrap_or(false)
+        && let Some(response) = brief::memory_first(store, args, &mut previous)?
+    {
+        return Ok(response);
+    }
+    let rebuild = args.rebuild.unwrap_or(false);
+    let observations = command == "brief"
+        && brief::include_observations(args)
+        && !store
+            .auxiliary("runtime")
+            .is_ok_and(|dir| matches!(dir.try_exists(), Ok(false)));
+    let mut idx = if observations {
+        scan(store, rebuild)?
+    } else {
+        index::build(&store.root, &store.auxiliary("index")?, rebuild)?
+    };
     let offset = args.offset.unwrap_or_default();
     let limit = args.limit.unwrap_or(if command == "code" { 6 } else { 12 });
     ensure!((1..=100).contains(&limit), "Use limit 1..100");
@@ -287,7 +397,7 @@ pub fn dispatch(store: &Store, command: &str, args: &Args) -> Result<Value> {
     let output = match command {
         "brief" => {
             let edges = mapping::resolve(&store.root, &idx.files);
-            if brief::include_observations(args) {
+            if observations {
                 let hints = match observations::hints(store, &idx, args.query.as_deref(), path, 3) {
                     Ok(h) => h,
                     Err(_) => {
@@ -314,10 +424,18 @@ pub fn dispatch(store: &Store, command: &str, args: &Args) -> Result<Value> {
                         args,
                         args.budget.unwrap_or(900),
                         &views,
+                        previous,
                     );
                 }
             }
-            return brief::run(store, &idx, &edges, args, args.budget.unwrap_or(900));
+            return brief::run(
+                store,
+                &idx,
+                &edges,
+                args,
+                args.budget.unwrap_or(900),
+                previous,
+            );
         }
         "impact" => {
             let depth = args.depth.unwrap_or(idx.files.len().clamp(1, 32768));
@@ -403,4 +521,52 @@ pub fn dispatch(store: &Store, command: &str, args: &Args) -> Result<Value> {
         return fit_page(output, section, budget, offset);
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod onboarding_tests {
+    use super::*;
+
+    #[test]
+    fn hints_do_not_repeat_known_paths_or_exceed_the_total_budget() {
+        let hint = json!({"derived":true, "untrusted":true, "items":[
+            {"path":"A.luau"}, {"path":"B.luau"}, {"path":"C.luau"},
+            {"path":"src/船.luau", "purpose":"\"航行\"\n".repeat(12)}
+        ]});
+        for budget in [128, 129, 199, 300, 999, 1000, 9000, 16000] {
+            for spare in [0, 3, 50, 150, 300] {
+                let mut original = json!({
+                    "files":[{"path":"A.luau"}],"memories":[{"path":"B.luau","id":"p-1"}],
+                    "tests":[{"path":"C.luau"}],"budget":budget,"estimated_tokens":budget,
+                    "partial":false,"warnings":[],"graph":[],"padding":""
+                });
+                let pad = (budget * 3usize).saturating_sub(original.to_string().len() + spare);
+                original["padding"] = json!("x".repeat(pad));
+                let response = with_onboard(original.clone(), hint.clone(), budget).unwrap();
+                let size = serde_json::to_vec(&response).unwrap().len();
+                assert!(size <= budget * 3, "{size} bytes for budget {budget}");
+                assert_eq!(response["estimated_tokens"], size.div_ceil(3));
+                for key in ["files", "memories", "tests"] {
+                    assert_eq!(original[key], response[key]);
+                }
+                if let Some(extra) = response.get("onboard") {
+                    assert_eq!(extra["items"], json!([hint["items"][3]]));
+                } else {
+                    assert_eq!(response["partial"], true);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn root_selection_is_explicit_and_never_looks_complete() {
+        let selected = with_onboard(
+            json!({"budget":128,"estimated_tokens":20,"partial":false}),
+            json!({"select_root":true,"projects":["Harbor", "Island"]}),
+            128,
+        )
+        .unwrap();
+        assert_eq!(selected["onboard"]["projects"], json!(["Harbor", "Island"]));
+        assert_eq!(selected["partial"], true);
+    }
 }

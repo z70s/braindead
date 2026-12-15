@@ -1,5 +1,5 @@
 //! Project-only graph projection for agent architecture queries.
-use super::{graph, index::Source, mapping, node, rank, scan};
+use super::{graph, index, index::Source, mapping, node, rank};
 use crate::store::Store;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -72,7 +72,13 @@ fn select<'a>(
         let links = degree.get(path).copied().unwrap_or_default();
         result.push(((tier, score, std::cmp::Reverse(links), path), file));
     }
-    result.sort_unstable_by_key(|row| row.0);
+    // Keep every candidate for edge totals. Only the visible prefix needs
+    // ordering, even if a central module reaches the entire game.
+    let keep = params.limit.min(result.len());
+    if keep < result.len() {
+        result.select_nth_unstable_by_key(keep, |row| row.0);
+    }
+    result[..keep].sort_unstable_by_key(|row| row.0);
     result.into_iter().map(|(_, f)| f).collect()
 }
 
@@ -170,7 +176,9 @@ fn edge_counts(edges: &[graph::Edge], candidates: &[&Source]) -> (usize, usize) 
 }
 
 fn project_view(store: &Store, params: Params) -> Result<Value> {
-    let idx = scan(store, false)?;
+    // Use the same index policy as graph. This view makes no claims about
+    // runtime evidence and never establishes a regression baseline.
+    let idx = index::build(&store.root, &store.auxiliary("index")?, false)?;
     let files = &idx.files;
     let focus = params.path.as_deref();
     if let Some(p) = focus {
@@ -189,6 +197,15 @@ fn project_view(store: &Store, params: Params) -> Result<Value> {
     let mut warnings = Vec::new();
     selected.truncate(params.limit);
     let (memories, memory_warnings) = store.all(Some("project"))?;
+    let mut attached: HashMap<_, Vec<_>> = selected
+        .iter()
+        .map(|f| (f.path.as_str(), Vec::new()))
+        .collect();
+    for m in &memories {
+        if let Some(notes) = m.path.as_deref().and_then(|p| attached.get_mut(p)) {
+            notes.push(m);
+        }
+    }
     let mut nodes = Vec::new();
     let mut shortened = false;
     let mut node_bytes = 12 * 1024;
@@ -200,15 +217,15 @@ fn project_view(store: &Store, params: Params) -> Result<Value> {
         let obj = item.as_object_mut().context("Expected source object")?;
         obj.remove("requires");
         obj.remove("truncated");
-        let mut notes = memories.iter().filter(|m| m.path.as_ref() == Some(&f.path));
+        let notes = &attached[f.path.as_str()];
         let titles: Vec<_> = notes
-            .by_ref()
+            .iter()
             .take(cap)
             .map(|m| json!({"id":m.id, "title":m.title}))
             .collect();
         obj.insert("memories".into(), Value::Array(titles));
         let mut cut =
-            notes.next().is_some() || f.facts.symbols.len() > cap || f.facts.remotes.len() > cap;
+            notes.len() > cap || f.facts.symbols.len() > cap || f.facts.remotes.len() > cap;
         if let Some(Value::Array(diagnostics)) = obj.get_mut("diagnostics") {
             cut |= diagnostics.len() > cap;
             diagnostics.truncate(cap);
@@ -347,6 +364,33 @@ mod tests {
     }
 
     #[test]
+    fn bounded_order_matches_full_ranking_and_preserves_totals() {
+        let mut files = vec![source("Core.luau", None)];
+        files.extend(
+            (0..1024)
+                .rev()
+                .map(|n| source(&format!("Consumer{n}.luau"), Some("Core"))),
+        );
+        let edges = graph::resolve(&files);
+        let impact = graph::impact(&edges, "Core.luau", files.len());
+        let full = request("", Some("Core.luau"), files.len());
+        let expected = select(&files, &edges, &impact, &full);
+        assert_eq!(expected.len(), files.len());
+        for limit in [1, 8, 50] {
+            let params = request("", Some("Core.luau"), limit);
+            let rows = select(&files, &edges, &impact, &params);
+            assert_eq!(rows.len(), files.len());
+            assert_eq!(edge_counts(&edges, &rows), (1024, 0));
+            assert!(
+                rows[..limit]
+                    .iter()
+                    .zip(&expected)
+                    .all(|(a, b)| a.path == b.path)
+            );
+        }
+    }
+
+    #[test]
     fn drilldown_keeps_focus_direct_and_transitive_impact_and_omits_dangling_edges() {
         let files = [
             source("Leaf.lua", None),
@@ -357,7 +401,7 @@ mod tests {
         ];
         let edges = graph::resolve(&files);
         let impact = graph::impact(&edges, "Model.lua", files.len());
-        let params = request("Leaf", Some("Model.lua"), 2);
+        let params = request("Leaf", Some("Model.lua"), 4);
         let selected = select(&files, &edges, &impact, &params);
         let paths: Vec<_> = selected.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["Model.lua", "Leaf.lua", "Consumer.lua", "UI.lua"]);

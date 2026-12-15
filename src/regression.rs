@@ -1092,8 +1092,10 @@ pub fn plan(store: &Store, idx: &Index, edges: &[Edge], changed: Option<&str>) -
                 (0, path.clone(), String::new(), graph::RESOLVED.into()),
             );
         }
+        let mut impact = None;
         for path in changes.keys().filter(|p| is_script(p)) {
-            for imp in graph::impact(&union, path, MAX_DEPTH) {
+            let query = impact.get_or_insert_with(|| graph::impact_index(&union));
+            for imp in query(path, MAX_DEPTH) {
                 let better = affected.get(&imp.path).is_none_or(|(d, ..)| imp.depth < *d);
                 if better {
                     affected.insert(

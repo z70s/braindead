@@ -1,5 +1,19 @@
 //! Derived, disposable Luau index. Only the live directory walk, or the
 //! component-by-component check in [`verified_source`], supplies paths to open.
+//!
+//! A warm run reads only what it cannot vouch for. Each cache record keeps the
+//! change stamp its content was hashed under (file id, size, write time and
+//! status change time; see [`listing::Stamp`]). A file is trusted without a
+//! read only when the live stamp equals the recorded one and the record is
+//! settled: the read happened a full timestamp granule after the newest time
+//! in the stamp, and the stamp seen through the open handle matched the
+//! listing. Some filesystems can report stale directory metadata, including
+//! NTFS after a write through another name. [`Check::Fast`] rereads a random
+//! sample of trusted files. A mismatch makes the run read every file. Use
+//! [`Check::Verify`] where status or content must be confirmed.
+mod listing;
+
+use self::listing::{Item, Stamp};
 use super::luau::{self, Facts};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -8,21 +22,31 @@ use std::{
     collections::HashMap,
     ffi::OsStr,
     fs::{self, File, Metadata, OpenOptions},
+    hash::{BuildHasher, RandomState},
     io::{ErrorKind, Read, Write},
+    ops::Range,
     path::{Component, Path, PathBuf},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 use tempfile::NamedTempFile;
 
 // Increment when parsing semantics or the serialized facts change.
 // 2: remote facts gained fields.
 // 4: require paths distinguish named children from Parent properties.
-const SCHEMA: u32 = 4;
+// 5: records carry change stamps; facts follow the record after a tab.
+const SCHEMA: u32 = 5;
 // The schema lives in the header, so the file name stays the same across
 // versions. Keeping the 0.3 name means an upgrade rewrites one file in place
 // instead of leaving one more file per version behind; nothing is deleted.
 const CACHE_FILE: &str = "luau-v1.cache";
 const MAGIC: &str = "braindead-luau";
 const REJECT: &str = "Not an indexed Luau file in this game";
+/// Set to `verify` to read and hash every file on each run.
+const CHECK_ENV: &str = "BRAINDEAD_INDEX_CHECK";
 const MAX_PATH: usize = 4096;
 const MAX_SOURCE: u64 = 4 * 1024 * 1024;
 const MAX_INPUT: u64 = 256 * 1024 * 1024;
@@ -30,6 +54,22 @@ const MAX_CACHE: u64 = 64 * 1024 * 1024;
 const MAX_FILES: usize = 32_768;
 const MAX_ENTRIES: usize = 250_000;
 const MAX_DEPTH: usize = 64;
+/// Both full_moon and the AST visitor recurse. A nested Luau table can
+/// exhaust the Windows main stack in debug builds, so every parse, including
+/// destruction of its tree, runs on a worker with this stack.
+const STACK: usize = 16 * 1024 * 1024;
+const WORKERS: usize = 8;
+/// Timestamp granule margins in nanoseconds: kernel clock ticks are at most
+/// ~16 ms; FAT stores 2 s and some shares whole seconds.
+const FINE_MARGIN: i64 = 100_000_000;
+const COARSE_MARGIN: i64 = 3_000_000_000;
+/// One in this many trusted files is reread on each fast run.
+const SAMPLE: u64 = 32;
+/// Rewrite an otherwise unchanged cache once this many records got new
+/// stamps (a checkout or mass touch), so later runs need not reread them.
+const REFRESH: usize = 64;
+/// Longest pause before saving that lets just-written files settle.
+const MAX_SETTLE: i64 = 250_000_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Source {
@@ -45,6 +85,39 @@ pub struct Index {
     pub stats: Value,
     pub warnings: Vec<String>,
 }
+
+/// How much a build may take from the cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Check {
+    /// Trust settled stamps; read changed files and a random sample.
+    Fast,
+    /// Read and hash every file; reparse only changed content.
+    Verify,
+    /// Ignore the cache and parse every file.
+    Rebuild,
+}
+
+impl Check {
+    fn label(self) -> &'static str {
+        match self {
+            Check::Fast => "fast",
+            Check::Verify => "verify",
+            Check::Rebuild => "rebuild",
+        }
+    }
+}
+
+struct Tuning {
+    fine: i64,
+    coarse: i64,
+    sample: u64,
+}
+
+const TUNING: Tuning = Tuning {
+    fine: FINE_MARGIN,
+    coarse: COARSE_MARGIN,
+    sample: SAMPLE,
+};
 
 fn linked(meta: &Metadata) -> bool {
     #[cfg(windows)]
@@ -199,6 +272,7 @@ fn open_regular(path: &Path) -> Result<File> {
     let file = options.open(path)?;
     let meta = file.metadata()?;
     ensure!(meta.is_file() && !linked(&meta), "Not a regular file");
+    crate::library::require_single_link(&file)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -212,14 +286,18 @@ fn open_regular(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn bounded_read(path: &Path, limit: u64) -> Result<Vec<u8>> {
-    let file = open_regular(path)?;
-    let meta = file.metadata()?;
-    ensure!(meta.len() <= limit, "File exceeds size limit");
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
+/// Reads at most `limit` bytes from an open regular file.
+fn read_limited(file: &File, limit: u64) -> Result<Vec<u8>> {
+    let len = file.metadata()?.len();
+    ensure!(len <= limit, "File exceeds size limit");
+    let mut bytes = Vec::with_capacity(len as usize);
     file.take(limit + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= limit, "File grew past size limit");
     Ok(bytes)
+}
+
+fn bounded_read(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    read_limited(&open_regular(path)?, limit)
 }
 
 // A digest covers the exact serialized bytes, independent of the order in which
@@ -229,14 +307,40 @@ fn header(root: &Path, body: &[u8]) -> String {
     format!("{MAGIC} {SCHEMA} {project} {}", blake3::hash(body))
 }
 
+/// The part of a cache record read eagerly. Facts stay raw until reused.
+#[derive(Serialize, Deserialize)]
+struct Row<'a> {
+    #[serde(borrow)]
+    path: std::borrow::Cow<'a, str>,
+    #[serde(borrow)]
+    hash: std::borrow::Cow<'a, str>,
+    #[serde(default)]
+    stamp: Option<Stamp>,
+    #[serde(default)]
+    settled: bool,
+}
+
+struct Cached {
+    hash: String,
+    stamp: Option<Stamp>,
+    settled: bool,
+    /// Serialized facts inside [`Previous::bytes`].
+    facts: Range<usize>,
+}
+
+#[derive(Default)]
+struct Previous {
+    bytes: Vec<u8>,
+    rows: HashMap<String, Cached>,
+}
+
 /// `Ok(None)` means a well-formed cache of another schema: replaced quietly.
-fn load(file: &Path, root: &Path) -> Result<Option<HashMap<String, Source>>> {
+fn load(file: &Path, root: &Path) -> Result<Option<Previous>> {
     let bytes = bounded_read(file, MAX_CACHE)?;
     let newline = bytes
         .iter()
         .position(|&b| b == b'\n')
         .context("Missing header")?;
-    let body = &bytes[newline + 1..];
     let mut fields = bytes[..newline].split(|&b| b == b' ');
     ensure!(
         fields.next() == Some(MAGIC.as_bytes()),
@@ -250,25 +354,71 @@ fn load(file: &Path, root: &Path) -> Result<Option<HashMap<String, Source>>> {
         return Ok(None);
     }
     ensure!(
-        bytes[..newline] == *header(root, body).as_bytes(),
+        bytes[..newline] == *header(root, &bytes[newline + 1..]).as_bytes(),
         "Invalid index project or checksum"
     );
-    let mut previous = HashMap::new();
-    for row in body.split(|&b| b == b'\n').filter(|row| !row.is_empty()) {
-        ensure!(previous.len() < MAX_FILES, "Too many cache records");
-        let source: Source = serde_json::from_slice(row)?;
-        ensure!(
-            previous.insert(source.path.clone(), source).is_none(),
-            "Duplicate cache record"
-        );
+    let mut rows = HashMap::new();
+    let mut start = newline + 1;
+    while start < bytes.len() {
+        let end = bytes[start..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(bytes.len(), |at| start + at);
+        if end > start {
+            ensure!(rows.len() < MAX_FILES, "Too many cache records");
+            let line = &bytes[start..end];
+            let tab = line
+                .iter()
+                .position(|&b| b == b'\t')
+                .context("Malformed cache record")?;
+            let row: Row = serde_json::from_slice(&line[..tab])?;
+            ensure!(
+                row.hash.len() == 64 && row.hash.bytes().all(|b| b.is_ascii_hexdigit()),
+                "Malformed cache record"
+            );
+            let cached = Cached {
+                hash: row.hash.into_owned(),
+                stamp: row.stamp,
+                settled: row.settled,
+                facts: start + tab + 1..end,
+            };
+            ensure!(
+                rows.insert(row.path.into_owned(), cached).is_none(),
+                "Duplicate cache record"
+            );
+        }
+        start = end + 1;
     }
-    Ok(Some(previous))
+    Ok(Some(Previous { bytes, rows }))
 }
 
-fn save(file: &Path, root: &Path, sources: &[Source]) -> Result<()> {
+/// One indexed file as it will be returned and cached.
+struct Entry {
+    source: Source,
+    stamp: Option<Stamp>,
+    settled: bool,
+    /// Raw facts in the previous cache, written back without reserializing.
+    raw: Option<Range<usize>>,
+    /// Read during this run, as opposed to trusted by its stamp.
+    read: bool,
+    len: u64,
+}
+
+fn save(file: &Path, root: &Path, entries: &[Entry], previous: &[u8]) -> Result<()> {
     let mut body = Vec::new();
-    for source in sources {
-        serde_json::to_writer(&mut body, source)?;
+    for entry in entries {
+        let row = Row {
+            path: entry.source.path.as_str().into(),
+            hash: entry.source.hash.as_str().into(),
+            stamp: entry.stamp,
+            settled: entry.settled,
+        };
+        serde_json::to_writer(&mut body, &row)?;
+        body.push(b'\t');
+        match entry.raw.clone().and_then(|range| previous.get(range)) {
+            Some(raw) => body.extend_from_slice(raw),
+            None => serde_json::to_writer(&mut body, &entry.source.facts)?,
+        }
         body.push(b'\n');
         ensure!(
             body.len() as u64 + 256 <= MAX_CACHE,
@@ -283,15 +433,27 @@ fn save(file: &Path, root: &Path, sources: &[Source]) -> Result<()> {
     Ok(())
 }
 
+/// A script found by the walk.
+struct Candidate {
+    path: PathBuf,
+    relative: String,
+    stamp: Option<Stamp>,
+    len: u64,
+    /// Per-file read limit, so the run stays within [`MAX_INPUT`].
+    limit: u64,
+}
+
 #[derive(Default)]
 struct Scan {
-    previous: HashMap<String, Source>,
-    files: Vec<Source>,
+    found: Vec<Candidate>,
     warnings: Vec<String>,
     bytes: u64,
     scanned: usize,
-    reused: usize,
     skipped: usize,
+    // NTFS can cache conflicting metadata for two names of the same file.
+    // Even a non-script name can be a second link to a script.
+    #[cfg(windows)]
+    identities: HashMap<[u64; 2], bool>,
 }
 
 impl Scan {
@@ -302,45 +464,51 @@ impl Scan {
         }
     }
 
-    fn source(&mut self, path: &Path, name: String) -> Result<()> {
-        let bytes = bounded_read(path, MAX_SOURCE.min(MAX_INPUT - self.bytes))?;
-        self.bytes += bytes.len() as u64;
-        let source = normalize(String::from_utf8(bytes).context("Not UTF-8")?);
-        let hash = blake3::hash(source.as_bytes()).to_hex().to_string();
-        let facts = if let Some(old) = self.previous.remove(&name).filter(|old| old.hash == hash) {
-            self.reused += 1;
-            old.facts
-        } else {
-            luau::parse(&name, source.trim_start_matches('\u{feff}'))
-        };
-        self.files.push(Source {
-            side: side(&name).to_owned(),
-            path: name,
-            hash,
-            facts,
-        });
-        Ok(())
+    fn full(&self) -> bool {
+        self.scanned >= MAX_ENTRIES || self.found.len() >= MAX_FILES || self.bytes >= MAX_INPUT
     }
 
     fn walk(&mut self, root: &Path, dir: &Path, depth: usize) -> Result<()> {
         ensure!(depth <= MAX_DEPTH, "Directory depth limit");
-        let items = fs::read_dir(dir)?;
-        for item in items {
-            if self.scanned >= MAX_ENTRIES
-                || self.files.len() >= MAX_FILES
-                || self.bytes >= MAX_INPUT
-            {
+        let entries = listing::list(dir)?;
+        ensure!(entries.len() <= MAX_ENTRIES, "Directory entry limit");
+        // Check the entire directory before admitting its first script. A
+        // nested marker may sort after the content it protects.
+        if depth > 0
+            && entries.iter().any(|entry| match entry {
+                Ok(item) => item
+                    .name
+                    .to_str()
+                    .is_some_and(|name| crate::onboard::nested_game_marker(dir, name)),
+                Err(_) => true,
+            })
+        {
+            self.scanned = self.scanned.saturating_add(entries.len());
+            self.skip("Nested project or unreadable directory excluded".into());
+            return Ok(());
+        }
+        for item in entries {
+            if self.full() {
                 break;
             }
             self.scanned += 1;
-            let path = match item {
-                Ok(entry) => entry.path(),
+            let item: Item = match item {
+                Ok(item) => item,
                 Err(err) => {
                     self.skip(format!("Unreadable directory entry: {err}"));
                     continue;
                 }
             };
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            #[cfg(windows)]
+            if item.file
+                && let Some(stamp) = item.stamp
+            {
+                self.identities
+                    .entry(stamp.id)
+                    .and_modify(|duplicate| *duplicate = true)
+                    .or_insert(false);
+            }
+            let Some(name) = item.name.to_str() else {
                 self.skip("Skipped non-UTF-8 path".into());
                 continue;
             };
@@ -351,52 +519,204 @@ impl Scan {
                 self.skip("Skipped non-portable path".into());
                 continue;
             }
+            let path = dir.join(name);
             let relative = path
                 .strip_prefix(root)?
                 .to_string_lossy()
                 .replace('\\', "/");
-            let meta = match fs::symlink_metadata(&path) {
-                Ok(meta) => meta,
-                Err(err) => {
-                    self.skip(format!("{relative}: {err}"));
-                    continue;
-                }
-            };
-            if linked(&meta) {
+            if item.linked {
                 self.skip(format!("{relative}: linked path"));
                 continue;
             }
-            let script = meta.is_file() && is_script(name);
-            if !meta.is_dir() && !script {
+            if item.dir {
+                if !path.canonicalize().is_ok_and(|p| p == path) {
+                    self.skip(format!("{relative}: path changed or unavailable"));
+                } else if let Err(err) = self.walk(root, &path, depth + 1) {
+                    self.skip(format!("{relative}: {err}"));
+                }
                 continue;
             }
-            if !path.canonicalize().is_ok_and(|p| p == path) {
-                self.skip(format!("{relative}: path changed or unavailable"));
+            if !item.file || !is_script(name) {
                 continue;
             }
-            let result = if meta.is_dir() {
-                self.walk(root, &path, depth + 1)
-            } else {
-                self.source(&path, relative.clone())
-            };
-            if let Err(err) = result {
-                self.skip(format!("{relative}: {err}"));
+            let limit = MAX_SOURCE.min(MAX_INPUT - self.bytes);
+            if item.len > limit {
+                self.skip(format!("{relative}: File exceeds size limit"));
+                continue;
             }
+            self.bytes += item.len;
+            self.found.push(Candidate {
+                path,
+                relative,
+                stamp: item.stamp,
+                len: item.len,
+                limit,
+            });
         }
         Ok(())
     }
 }
 
+enum Outcome {
+    /// The content hashes to the cached value; cached facts stay valid.
+    Same {
+        hash: String,
+        settled: bool,
+        len: u64,
+    },
+    Parsed {
+        hash: String,
+        facts: Facts,
+        settled: bool,
+        len: u64,
+    },
+    Failed(String),
+}
+
+/// Reads one script and decides whether its listing stamp may stand in for
+/// this read next time: only if the handle saw the same state after the read
+/// and the read started a full granule after the stamp's newest time.
+fn read_source(c: &Candidate, tuning: &Tuning) -> Result<(String, bool, u64)> {
+    // A folder swapped for a link changes the canonical path.
+    ensure!(
+        c.path.canonicalize().is_ok_and(|p| p == c.path),
+        "path changed or unavailable"
+    );
+    let now = listing::now();
+    let file = open_regular(&c.path)?;
+    let bytes = read_limited(&file, c.limit)?;
+    let len = bytes.len() as u64;
+    let settled = match (c.stamp, listing::opened(&file)) {
+        (Some(seen), Ok(after)) => {
+            seen.same_state(&after)
+                && after.len == len
+                && seen.settled(now, tuning.fine, tuning.coarse)
+        }
+        _ => false,
+    };
+    let text = normalize(String::from_utf8(bytes).context("Not UTF-8")?);
+    Ok((text, settled, len))
+}
+
+/// Hashes one script and parses it unless the content hashes to `known`.
+fn inspect(c: &Candidate, known: Option<&str>, tuning: &Tuning) -> Outcome {
+    match read_source(c, tuning) {
+        Ok((text, settled, len)) => {
+            let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
+            if known == Some(hash.as_str()) {
+                Outcome::Same { hash, settled, len }
+            } else {
+                let facts = luau::parse(&c.relative, text.trim_start_matches('\u{feff}'));
+                Outcome::Parsed {
+                    hash,
+                    facts,
+                    settled,
+                    len,
+                }
+            }
+        }
+        Err(err) => Outcome::Failed(format!("{}: {err}", c.relative)),
+    }
+}
+
+// All workers share one queue. Even one can finish the job. A temporary
+// shortage before the first spawn gets a retry, never a recursive parse
+// on the caller's small stack.
+fn start_workers<T>(
+    workers: usize,
+    mut spawn: impl FnMut() -> std::io::Result<T>,
+) -> Result<Vec<T>> {
+    let mut handles = Vec::with_capacity(workers);
+    for _ in 0..workers {
+        match spawn() {
+            Ok(handle) => handles.push(handle),
+            Err(_) if !handles.is_empty() => break,
+            Err(_) => {
+                std::thread::yield_now();
+                handles.push(spawn().context("Cannot start even one Luau indexing worker")?);
+                break;
+            }
+        }
+    }
+    Ok(handles)
+}
+
+/// Runs `work` on every item across large-stack workers; results keep the
+/// order of `items`.
+fn pool<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Result<Vec<R>> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, WORKERS)
+        .min(items.len());
+    let next = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
+    let (work, next, slots) = (&work, &next, &slots);
+    std::thread::scope(|scope| -> Result<()> {
+        let handles = start_workers(workers, || {
+            std::thread::Builder::new()
+                .name("luau-index".into())
+                .stack_size(STACK)
+                .spawn_scoped(scope, move || {
+                    loop {
+                        let at = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(at) else { break };
+                        let result = work(item);
+                        *slots[at].lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+                    }
+                })
+        })?;
+        let mut panicked = false;
+        for handle in handles {
+            panicked |= handle.join().is_err();
+        }
+        ensure!(!panicked, "Luau indexing worker panicked");
+        Ok(())
+    })?;
+    let mut results = Vec::with_capacity(items.len());
+    for slot in slots.iter() {
+        let value = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+        results.push(value.context("Luau indexing worker stopped early")?);
+    }
+    Ok(results)
+}
+
 pub fn build(root: &Path, cache_dir: &Path, rebuild: bool) -> Result<Index> {
+    let strict = std::env::var_os(CHECK_ENV).is_some_and(|v| v.to_str() == Some("verify"));
+    let check = if rebuild {
+        Check::Rebuild
+    } else if strict {
+        Check::Verify
+    } else {
+        Check::Fast
+    };
+    build_with(root, cache_dir, check)
+}
+
+/// [`build`] with an explicit trust level. Use [`Check::Verify`] where the
+/// returned hashes serve as evidence and a stamp must not stand in for a read.
+pub fn build_with(root: &Path, cache_dir: &Path, check: Check) -> Result<Index> {
+    run(root, cache_dir, check, &TUNING)
+}
+
+fn run(root: &Path, cache_dir: &Path, check: Check, tuning: &Tuning) -> Result<Index> {
     let meta = fs::symlink_metadata(root)?;
     ensure!(
         meta.is_dir() && !linked(&meta),
         "Expected a real project directory"
     );
     let root = root.canonicalize()?;
+    let check = if check == Check::Fast && !listing::local_stamps(&root) {
+        Check::Verify
+    } else {
+        check
+    };
     let cache = cache_path(&root, cache_dir)?;
     let mut scan = Scan::default();
     let mut dirty = true;
+    let mut previous = Previous::default();
     // A damaged cache is rewritten from the live scan. An entry that is not a
     // plain file (a folder, a link) is left alone and neither read nor written.
     let mut state = match fs::symlink_metadata(&cache) {
@@ -407,10 +727,10 @@ pub fn build(root: &Path, cache_dir: &Path, rebuild: bool) -> Result<Index> {
     if state == "ignored" {
         scan.warnings
             .push("Index cache entry is not a regular file; results are not cached".into());
-    } else if state == "rebuilt" && !rebuild {
+    } else if state == "rebuilt" && check != Check::Rebuild {
         match load(&cache, &root) {
-            Ok(Some(previous)) => {
-                scan.previous = previous;
+            Ok(Some(loaded)) => {
+                previous = loaded;
                 dirty = false;
                 state = "loaded";
             }
@@ -422,42 +742,255 @@ pub fn build(root: &Path, cache_dir: &Path, rebuild: bool) -> Result<Index> {
             }
         }
     }
-    // Both full_moon and the AST visitor recurse. A nested Luau table can
-    // exhaust the Windows main stack in debug builds. Share one worker
-    // across the entire walk, including destruction of each parsed tree.
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .name("luau-index".into())
-            .stack_size(16 * 1024 * 1024)
-            .spawn_scoped(scope, || scan.walk(&root, &root, 0))?
-            .join()
-            .map_err(|_| anyhow::anyhow!("Luau indexing worker panicked"))?
-    })?;
-    if scan.scanned >= MAX_ENTRIES || scan.files.len() >= MAX_FILES || scan.bytes >= MAX_INPUT {
+    scan.walk(&root, &root, 0)?;
+    if scan.full() {
         scan.warnings
             .push("Project scan limit reached; results may be incomplete".into());
     }
+    let found = std::mem::take(&mut scan.found);
+    let known = |c: &Candidate| previous.rows.get(&c.relative);
+    let job = |c: &&Candidate| inspect(c, known(c).map(|k| k.hash.as_str()), tuning);
+
+    // Candidates: a settled record with the same stamp may skip its read.
+    let seed = RandomState::new();
+    let mut outcomes: Vec<Option<Outcome>> = found.iter().map(|_| None).collect();
+    let mut trusted = vec![false; found.len()];
+    let mut sample = Vec::new();
+    for (at, c) in found.iter().enumerate() {
+        let Some(stamp) = c.stamp else { continue };
+        if check != Check::Fast || stamp.changed <= 0 || stamp.id[1] == 0 {
+            continue;
+        }
+        #[cfg(windows)]
+        if scan.identities.get(&stamp.id) != Some(&false) {
+            continue;
+        }
+        trusted[at] = known(c).is_some_and(|k| k.settled && k.stamp == c.stamp);
+        if trusted[at] && seed.hash_one(&c.relative) % tuning.sample.max(1) == 0 {
+            sample.push(at);
+        }
+    }
+    // Targeted verification: a sampled file that changed behind an equal
+    // stamp proves stamps unreliable here, so this run reads everything.
+    let picked: Vec<&Candidate> = sample.iter().map(|&at| &found[at]).collect();
+    for (&at, outcome) in sample.iter().zip(pool(&picked, job)?) {
+        outcomes[at] = Some(outcome);
+    }
+    let distrust = sample
+        .iter()
+        .any(|&at| !matches!(outcomes[at], Some(Outcome::Same { settled: true, .. })));
+    if distrust {
+        scan.warnings
+            .push("A sampled file did not confirm its cached state; verified every file".into());
+    }
+    let reading: Vec<usize> = (0..found.len())
+        .filter(|&at| outcomes[at].is_none() && (!trusted[at] || distrust))
+        .collect();
+    let picked: Vec<&Candidate> = reading.iter().map(|&at| &found[at]).collect();
+    for (&at, outcome) in reading.iter().zip(pool(&picked, job)?) {
+        outcomes[at] = Some(outcome);
+    }
+
+    // Collect entries; reused facts stay raw for now.
+    let mut entries: Vec<Entry> = Vec::with_capacity(found.len());
+    let mut origin: Vec<usize> = Vec::with_capacity(found.len());
+    let mut fresh: Vec<Option<Facts>> = Vec::with_capacity(found.len());
+    for (at, (c, outcome)) in found.iter().zip(outcomes).enumerate() {
+        let cached = known(c);
+        let (hash, settled, raw, facts, read, len) = match outcome {
+            None => match cached {
+                Some(k) => (
+                    k.hash.clone(),
+                    k.settled,
+                    Some(k.facts.clone()),
+                    None,
+                    false,
+                    c.len,
+                ),
+                None => continue,
+            },
+            Some(Outcome::Same { hash, settled, len }) => (
+                hash,
+                settled,
+                cached.map(|k| k.facts.clone()),
+                None,
+                true,
+                len,
+            ),
+            Some(Outcome::Parsed {
+                hash,
+                facts,
+                settled,
+                len,
+            }) => (hash, settled, None, Some(facts), true, len),
+            Some(Outcome::Failed(message)) => {
+                scan.skip(message);
+                continue;
+            }
+        };
+        entries.push(Entry {
+            source: Source {
+                side: side(&c.relative).to_owned(),
+                path: c.relative.clone(),
+                hash,
+                facts: Facts::default(),
+            },
+            stamp: c.stamp,
+            settled,
+            raw,
+            read,
+            len,
+        });
+        origin.push(at);
+        fresh.push(facts);
+    }
+
+    // Deserialize reused facts in parallel. A record that no longer decodes
+    // is reparsed from the live file and the cache rewritten.
+    let cached: Vec<usize> = (0..entries.len()).filter(|&i| fresh[i].is_none()).collect();
+    let ranges: Vec<Range<usize>> = cached
+        .iter()
+        .map(|&i| entries[i].raw.clone().unwrap_or(0..0))
+        .collect();
+    let bytes = &previous.bytes;
+    let decoded = pool(&ranges, |range| {
+        bytes
+            .get(range.clone())
+            .and_then(|raw| serde_json::from_slice::<Facts>(raw).ok())
+    })?;
+    let mut damaged = Vec::new();
+    for (&i, facts) in cached.iter().zip(decoded) {
+        match facts {
+            Some(facts) => fresh[i] = Some(facts),
+            None => damaged.push(i),
+        }
+    }
+    if !damaged.is_empty() {
+        dirty = true;
+        scan.warnings.push(format!(
+            "Reparsed {} damaged Luau cache records",
+            damaged.len()
+        ));
+        let picked: Vec<&Candidate> = damaged.iter().map(|&i| &found[origin[i]]).collect();
+        let repaired = pool(&picked, |c| inspect(c, None, tuning))?;
+        for (&i, outcome) in damaged.iter().zip(repaired) {
+            match outcome {
+                Outcome::Parsed {
+                    hash,
+                    facts,
+                    settled,
+                    len,
+                } => {
+                    let entry = &mut entries[i];
+                    (entry.source.hash, entry.settled, entry.len) = (hash, settled, len);
+                    (entry.raw, entry.read) = (None, true);
+                    fresh[i] = Some(facts);
+                }
+                Outcome::Same { .. } => {}
+                Outcome::Failed(message) => scan.skip(message),
+            }
+        }
+    }
+    let mut kept = Vec::with_capacity(entries.len());
+    let mut kept_origin = Vec::with_capacity(entries.len());
+    for ((mut entry, facts), at) in entries.into_iter().zip(fresh).zip(origin) {
+        // Only a failed repair leaves no facts; that file was reported skipped.
+        if let Some(facts) = facts {
+            entry.source.facts = facts;
+            kept.push(entry);
+            kept_origin.push(at);
+        }
+    }
+    let mut entries = kept;
+
+    let removed = previous.rows.len()
+        - entries
+            .iter()
+            .filter(|e| previous.rows.contains_key(&e.source.path))
+            .count();
+    let parsed = entries.iter().filter(|e| e.raw.is_none()).count();
+    let restamped = entries
+        .iter()
+        .filter(|e| {
+            previous
+                .rows
+                .get(&e.source.path)
+                .is_some_and(|k| (k.stamp, k.settled) != (e.stamp, e.settled))
+        })
+        .count();
+    let persist =
+        state != "ignored" && (dirty || parsed > 0 || removed > 0 || restamped >= REFRESH);
+
+    // Files written moments ago cannot be trusted by stamp yet. Before a
+    // write after a bulk change, wait out one fine granule and reread them
+    // once, so the next run can skip them.
+    if persist {
+        let now = listing::now();
+        let mut longest = 0;
+        let mut settle = Vec::new();
+        for (i, entry) in entries.iter().enumerate() {
+            if entry.read
+                && !entry.settled
+                && let Some(wait) = entry.stamp.and_then(|s| s.wait(now, tuning.fine))
+                && wait <= MAX_SETTLE
+            {
+                longest = longest.max(wait);
+                settle.push(i);
+            }
+        }
+        // Measure the size of the change, not just its still-recent tail.
+        // A slow mass write may span several clock granules. Without a
+        // second read the tail would stay untrusted on every later lookup.
+        if !settle.is_empty() && (parsed >= REFRESH || restamped >= REFRESH) {
+            std::thread::sleep(Duration::from_nanos(longest as u64 + 1_000_000));
+            let picked: Vec<(&Candidate, &str)> = settle
+                .iter()
+                .map(|&i| (&found[kept_origin[i]], entries[i].source.hash.as_str()))
+                .collect();
+            let again = pool(&picked, |&(c, hash)| inspect(c, Some(hash), tuning))?;
+            for (&i, outcome) in settle.iter().zip(again) {
+                let entry = &mut entries[i];
+                match outcome {
+                    Outcome::Same { settled, .. } => entry.settled = settled,
+                    Outcome::Parsed {
+                        hash,
+                        facts,
+                        settled,
+                        len,
+                    } => {
+                        (entry.source.hash, entry.source.facts) = (hash, facts);
+                        (entry.settled, entry.len, entry.raw) = (settled, len, None);
+                    }
+                    Outcome::Failed(_) => {}
+                }
+            }
+        }
+    }
+
+    entries.sort_unstable_by(|a, b| a.source.path.cmp(&b.source.path));
+
     if scan.skipped > 64 {
         scan.warnings
             .push(format!("{} more paths skipped", scan.skipped - 64));
     }
-    scan.files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
-    let parsed = scan.files.len() - scan.reused;
-    let removed = scan.previous.len();
     let mut written = false;
-    if state != "ignored" && (dirty || parsed > 0 || removed > 0) {
-        match save(&cache, &root, &scan.files) {
+    if persist {
+        match save(&cache, &root, &entries, &previous.bytes) {
             Ok(()) => written = true,
             Err(err) => scan
                 .warnings
                 .push(format!("Could not persist Luau cache: {err}")),
         }
     }
-    let stats = json!({"schema":SCHEMA,"files":scan.files.len(),"parsed":parsed,"reused":scan.reused,
-        "removed":removed,"skipped":scan.skipped,"bytes":scan.bytes,"cache":state,
-        "cache_written":written});
+    let parsed = entries.iter().filter(|e| e.raw.is_none()).count();
+    let read = entries.iter().filter(|e| e.read).count();
+    let bytes: u64 = entries.iter().map(|e| e.len).sum();
+    let stats = json!({"schema":SCHEMA,"files":entries.len(),"parsed":parsed,
+        "reused":entries.len() - parsed,"removed":removed,"skipped":scan.skipped,"bytes":bytes,
+        "cache":state,"cache_written":written,"check":check.label(),"read":read,
+        "trusted":entries.len() - read});
     Ok(Index {
-        files: scan.files,
+        files: entries.into_iter().map(|e| e.source).collect(),
         stats,
         warnings: scan.warnings,
     })
@@ -493,7 +1026,7 @@ pub fn verified_source(root: &Path, path: &str) -> Result<String> {
             }),
         REJECT
     );
-    let mut current = root;
+    let mut current = root.clone();
     for (depth, name) in parts.iter().enumerate() {
         let last = depth + 1 == parts.len();
         current = listed(&current, name).context(REJECT)?;
@@ -503,6 +1036,9 @@ pub fn verified_source(root: &Path, path: &str) -> Result<String> {
             REJECT
         );
         ensure!(current.canonicalize().is_ok_and(|p| p == current), REJECT);
+    }
+    if let Some((parent, _)) = path.rsplit_once('/') {
+        crate::onboard::check_ancestors(&root, parent).context(REJECT)?;
     }
     let bytes = match bounded_read(&current, MAX_SOURCE) {
         Ok(bytes) => bytes,
@@ -539,6 +1075,17 @@ fn listed(dir: &Path, name: &str) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn worker_shortage_keeps_existing_workers_and_retries_the_first() {
+        let shortage = || std::io::Error::from(ErrorKind::WouldBlock);
+        let mut available = [Ok(1), Ok(2), Err(shortage())].into_iter();
+        let handles = start_workers(8, || available.next().unwrap()).unwrap();
+        assert_eq!(handles, [1, 2]);
+        let mut transient = [Err(shortage()), Ok(3)].into_iter();
+        assert_eq!(start_workers(8, || transient.next().unwrap()).unwrap(), [3]);
+        assert!(start_workers::<usize>(8, || Err(shortage())).is_err());
+    }
+
     fn game() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("Test place");
@@ -551,6 +1098,59 @@ mod tests {
         let file = root.join(relative);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, data).unwrap();
+    }
+
+    /// Trusts a stamp as soon as a read follows the write and never samples,
+    /// so each test decides itself which reads happen.
+    const EAGER: Tuning = Tuning {
+        fine: 0,
+        coarse: 0,
+        sample: u64::MAX,
+    };
+
+    fn stat(index: &Index, key: &str) -> u64 {
+        index.stats[key].as_u64().unwrap()
+    }
+
+    fn digest(data: &[u8]) -> String {
+        blake3::hash(data).to_hex().to_string()
+    }
+
+    fn entries(sources: Vec<Source>) -> Vec<Entry> {
+        sources
+            .into_iter()
+            .map(|source| Entry {
+                source,
+                stamp: None,
+                settled: false,
+                raw: None,
+                read: true,
+                len: 0,
+            })
+            .collect()
+    }
+
+    /// Rewrites every cache record line through `edit` and reseals the header,
+    /// as a stale writer or a damaged disk could leave a valid-looking cache.
+    fn reseal(root: &Path, cache: &Path, edit: impl Fn(&str) -> String) {
+        let root = root.canonicalize().unwrap();
+        let file = cache_path(&root, cache).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        let (_, body) = text.split_once('\n').unwrap();
+        let body: String = body.lines().map(|line| edit(line) + "\n").collect();
+        fs::write(&file, format!("{}\n{body}", header(&root, body.as_bytes()))).unwrap();
+    }
+
+    fn stale_hash(root: &Path, cache: &Path, path: &str) {
+        let wrong = digest(b"stale");
+        reseal(root, cache, |line| {
+            let (row, facts) = line.split_once('\t').unwrap();
+            let mut row: Value = serde_json::from_str(row).unwrap();
+            if row["path"] == path {
+                row["hash"] = json!(wrong);
+            }
+            format!("{row}\t{facts}")
+        });
     }
 
     #[test]
@@ -660,7 +1260,7 @@ mod tests {
         script(temp.path(), "outside.lua", b"return false");
         let mut untrusted = rebuilt.files;
         untrusted[0].path = "../outside.lua".to_owned();
-        save(&file, &normalized, &untrusted).unwrap();
+        save(&file, &normalized, &entries(untrusted), &[]).unwrap();
         let clean = build(&root, &cache, false).unwrap();
         assert_eq!(clean.stats["removed"], 1);
         assert_eq!(clean.files[0].path, "Main.lua");
@@ -708,6 +1308,193 @@ mod tests {
         assert_eq!(index.stats["cache_written"], false);
         assert!(!index.warnings.is_empty());
         assert_eq!(fs::read(file.join("inside")).unwrap(), b"kept");
+    }
+
+    #[test]
+    fn settled_stamps_skip_reads_and_same_length_edits_with_old_mtime_are_found() {
+        let (_temp, root, cache) = game();
+        for i in 0..5 {
+            script(
+                &root,
+                &format!("src/M{i}.luau"),
+                format!("return {i}").as_bytes(),
+            );
+        }
+        let cold = run(&root, &cache, Check::Fast, &EAGER).unwrap();
+        assert_eq!((stat(&cold, "parsed"), stat(&cold, "read")), (5, 5));
+        let warm = run(&root, &cache, Check::Fast, &EAGER).unwrap();
+        assert_eq!(
+            (
+                stat(&warm, "read"),
+                stat(&warm, "trusted"),
+                stat(&warm, "parsed")
+            ),
+            (0, 5, 0)
+        );
+        assert_eq!(warm.stats["cache_written"], false);
+        assert_eq!(warm.stats["bytes"], cold.stats["bytes"]);
+        for (a, b) in warm.files.iter().zip(&cold.files) {
+            assert_eq!((&a.path, &a.hash, &a.side), (&b.path, &b.hash, &b.side));
+            assert_eq!(a.facts.symbols.len(), b.facts.symbols.len());
+        }
+        let strict = run(&root, &cache, Check::Verify, &EAGER).unwrap();
+        assert_eq!((stat(&strict, "read"), stat(&strict, "parsed")), (5, 0));
+        assert_eq!(strict.stats["check"], "verify");
+
+        // Same length, write time put back: the status change time still moves.
+        std::thread::sleep(Duration::from_millis(50));
+        let file = root.join("src/M3.luau");
+        let before = fs::metadata(&file).unwrap();
+        fs::write(&file, b"return 7").unwrap();
+        File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(before.modified().unwrap())
+            .unwrap();
+        let after = fs::metadata(&file).unwrap();
+        assert_eq!(before.len(), after.len());
+        assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+        let edited = run(&root, &cache, Check::Fast, &EAGER).unwrap();
+        assert_eq!((stat(&edited, "read"), stat(&edited, "parsed")), (1, 1));
+        assert_eq!(edited.files[3].hash, digest(b"return 7"));
+
+        fs::remove_file(root.join("src/M0.luau")).unwrap();
+        fs::create_dir_all(root.join("src/server")).unwrap();
+        fs::rename(root.join("src/M1.luau"), root.join("src/server/M1.luau")).unwrap();
+        let moved = run(&root, &cache, Check::Fast, &EAGER).unwrap();
+        assert_eq!(stat(&moved, "files"), 4);
+        assert_eq!((stat(&moved, "removed"), stat(&moved, "parsed")), (2, 1));
+        let server = moved.files.iter().find(|f| f.path == "src/server/M1.luau");
+        assert_eq!(server.unwrap().side, "server");
+        let quiet = run(&root, &cache, Check::Fast, &EAGER).unwrap();
+        assert_eq!(stat(&quiet, "read"), 0);
+    }
+
+    #[test]
+    fn verify_and_sampling_catch_a_change_behind_an_equal_stamp() {
+        let (_temp, root, cache) = game();
+        for i in 0..4 {
+            script(
+                &root,
+                &format!("src/M{i}.luau"),
+                format!("return {i}").as_bytes(),
+            );
+        }
+        run(&root, &cache, Check::Fast, &EAGER).unwrap();
+        stale_hash(&root, &cache, "src/M2.luau");
+        // Without a sample, fast mode takes the equal stamp at its word.
+        let blind = run(&root, &cache, Check::Fast, &EAGER).unwrap();
+        assert_eq!(stat(&blind, "read"), 0);
+        assert_eq!(blind.files[2].hash, digest(b"stale"));
+        let strict = run(&root, &cache, Check::Verify, &EAGER).unwrap();
+        assert_eq!((stat(&strict, "read"), stat(&strict, "parsed")), (4, 1));
+        assert_eq!(strict.files[2].hash, digest(b"return 2"));
+        assert!(strict.warnings.is_empty(), "{:?}", strict.warnings);
+
+        stale_hash(&root, &cache, "src/M2.luau");
+        let always = Tuning { sample: 1, ..EAGER };
+        let sampled = run(&root, &cache, Check::Fast, &always).unwrap();
+        assert_eq!((stat(&sampled, "read"), stat(&sampled, "parsed")), (4, 1));
+        assert_eq!(sampled.files[2].hash, digest(b"return 2"));
+        assert!(
+            sampled
+                .warnings
+                .iter()
+                .any(|w| w.contains("verified every file"))
+        );
+        let clean = run(&root, &cache, Check::Fast, &always).unwrap();
+        assert!(clean.warnings.is_empty(), "{:?}", clean.warnings);
+        assert_eq!(stat(&clean, "parsed"), 0);
+    }
+
+    #[test]
+    fn a_record_whose_facts_no_longer_decode_is_reparsed_and_rewritten() {
+        let (_temp, root, cache) = game();
+        script(&root, "A.luau", b"local function a() end\nreturn a");
+        script(&root, "B.luau", b"return 2");
+        let cold = run(&root, &cache, Check::Fast, &EAGER).unwrap();
+        reseal(&root, &cache, |line| {
+            let (row, facts) = line.split_once('\t').unwrap();
+            if row.contains("\"A.luau\"") {
+                format!("{row}\t\"damaged\"")
+            } else {
+                format!("{row}\t{facts}")
+            }
+        });
+        let healed = run(&root, &cache, Check::Fast, &EAGER).unwrap();
+        assert_eq!(healed.stats["cache"], "loaded");
+        assert_eq!((stat(&healed, "parsed"), stat(&healed, "reused")), (1, 1));
+        assert_eq!(healed.stats["cache_written"], true);
+        assert!(healed.warnings.iter().any(|w| w.contains("damaged")));
+        assert_eq!(
+            healed.files[0].facts.symbols.len(),
+            cold.files[0].facts.symbols.len()
+        );
+        let again = run(&root, &cache, Check::Fast, &EAGER).unwrap();
+        assert!(again.warnings.is_empty(), "{:?}", again.warnings);
+        assert_eq!(stat(&again, "parsed"), 0);
+    }
+
+    #[test]
+    fn bulk_changes_settle_before_saving_so_the_next_run_reads_little() {
+        let (_temp, root, cache) = game();
+        let count = REFRESH as u64;
+        for i in 0..REFRESH {
+            script(&root, &format!("src/M{i:03}.luau"), b"return 1");
+        }
+        let cold = build_with(&root, &cache, Check::Fast).unwrap();
+        assert_eq!(stat(&cold, "parsed"), count);
+        // A random sample of about one in 32 is still read.
+        let warm = build_with(&root, &cache, Check::Fast).unwrap();
+        assert!(stat(&warm, "read") < count / 2, "{}", warm.stats);
+        assert_eq!((stat(&warm, "parsed"), stat(&warm, "reused")), (0, count));
+        assert_eq!(warm.stats["cache_written"], false);
+        // A checkout that rewrites every file with the same content: one read
+        // each and one cache write, then quiet again.
+        for i in 0..REFRESH {
+            if i == REFRESH / 4 {
+                // The first quarter is old enough by the end of the batch.
+                // The rest must still settle before the new cache is saved.
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            script(&root, &format!("src/M{i:03}.luau"), b"return 1");
+        }
+        let touched = build_with(&root, &cache, Check::Fast).unwrap();
+        assert_eq!(
+            (stat(&touched, "read"), stat(&touched, "parsed")),
+            (count, 0)
+        );
+        assert_eq!(touched.stats["cache_written"], true);
+        let calm = build_with(&root, &cache, Check::Fast).unwrap();
+        assert!(stat(&calm, "read") < count / 2, "{}", calm.stats);
+        assert_eq!(calm.stats["cache_written"], false);
+    }
+
+    #[test]
+    fn parallel_readers_and_a_writer_leave_a_valid_cache() {
+        let (_temp, root, cache) = game();
+        for i in 0..40 {
+            script(&root, &format!("src/M{i:03}.luau"), b"return 0");
+        }
+        let results: Vec<Result<Index>> = std::thread::scope(|scope| {
+            let runs: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| build_with(&root, &cache, Check::Fast)))
+                .collect();
+            for round in 1..=5 {
+                script(&root, "src/M000.luau", format!("return {round}").as_bytes());
+            }
+            runs.into_iter().map(|run| run.join().unwrap()).collect()
+        });
+        for result in results {
+            assert_eq!(result.unwrap().files.len(), 40);
+        }
+        let settled = build_with(&root, &cache, Check::Fast).unwrap();
+        assert!(settled.warnings.is_empty(), "{:?}", settled.warnings);
+        assert_eq!(settled.files[0].hash, digest(b"return 5"));
+        let strict = build_with(&root, &cache, Check::Verify).unwrap();
+        assert_eq!(stat(&strict, "parsed"), 0);
+        assert!(strict.warnings.is_empty(), "{:?}", strict.warnings);
     }
 
     #[test]

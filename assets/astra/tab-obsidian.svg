@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="235" height="73" viewBox="0 0 235 73" role="img" aria-labelledby="tab-obsidian-title tab-obsidian-desc">
+<title id="tab-obsidian-title">Obsidian</title>
+<desc id="tab-obsidian-desc">Open Obsidian</desc>
+
+<path d="M0 64H235V73H0Z" fill="#151613"/>
+<path d="M2 62V22L18 6H218L233 22V62Z" fill="#D2FA42" stroke="#151613" stroke-linejoin="round" stroke-width="5"/>
+<text x="49.0" y="46" fill="#151613" stroke="none" font-family="Arial, Helvetica, sans-serif" font-size="27" font-weight="800" textLength="121" lengthAdjust="spacingAndGlyphs">Obsidian</text><path d="M205 44l12-12M205 32h12v12" fill="none" stroke="#151613" stroke-width="3.5" stroke-linejoin="round"/>
+</svg>

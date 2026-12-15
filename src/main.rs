@@ -4,6 +4,7 @@ mod intel;
 mod library;
 mod mcp;
 mod obsidian;
+mod onboard;
 mod playtest;
 mod plugin;
 mod recall;
@@ -141,16 +142,13 @@ fn design_brief(store: &Store, mut input: Args) -> Result<Value> {
         brief.as_object_mut().unwrap().remove("design");
         brief["partial"] = json!(true);
     }
-    loop {
-        let estimate = serde_json::to_vec(&brief)?.len().div_ceil(3);
-        if brief["estimated_tokens"] == estimate {
-            return Ok(brief);
-        }
-        brief["estimated_tokens"] = json!(estimate);
-    }
+    intel::estimate(brief)
 }
 
 fn dispatch(root: &Path, command: &str, args: Value) -> Result<Value> {
+    if command == "onboard" {
+        return onboard::dispatch(&Store::open(root, false)?, args);
+    }
     if matches!(command, "asset" | "style" | "obsidian") {
         return library_request(root, command, args);
     }
@@ -358,6 +356,8 @@ fn cli() -> Command {
                 arg = arg.value_parser(["changed", "unchanged", "unavailable", "unlinked"]);
             } else if p.name == "vote" {
                 arg = arg.value_parser(["helpful", "unhelpful", "reset"]);
+            } else if p.name == "action" && name == "onboard" {
+                arg = arg.value_parser(["preview", "apply", "refresh", "status"]);
             } else if p.name == "scope" && name == "obsidian" {
                 arg = arg.value_parser(["private", "project"]);
             } else if p.name == "scope" {
@@ -387,6 +387,8 @@ fn install_guides(root: &Path) -> Result<()> {
         include_str!("../tests/fixtures/agent-v050.md"),
         include_str!("../tests/fixtures/agent-v060.md"),
         include_str!("../tests/fixtures/agent-v070.md"),
+        // 0.8 and 0.9 installed the same block.
+        include_str!("../tests/fixtures/agent-v090.md"),
     ];
     let mut pending = Vec::new();
     for name in ["AGENTS.md", "CLAUDE.md"] {

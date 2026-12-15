@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="283" height="73" viewBox="0 0 283 73" role="img" aria-labelledby="tab-library-title tab-library-desc">
+<title id="tab-library-title">Assets + styles</title>
+<desc id="tab-library-desc">Open Assets + styles</desc>
+
+<path d="M0 64H283V73H0Z" fill="#151613"/>
+<path d="M2 62V22L18 6H266L281 22V62Z" fill="#FFF9E6" stroke="#151613" stroke-linejoin="round" stroke-width="5"/>
+<text x="38.5" y="46" fill="#151613" stroke="none" font-family="Arial, Helvetica, sans-serif" font-size="27" font-weight="800" textLength="190" lengthAdjust="spacingAndGlyphs">Assets + styles</text><path d="M253 44l12-12M253 32h12v12" fill="none" stroke="#151613" stroke-width="3.5" stroke-linejoin="round"/>
+</svg>

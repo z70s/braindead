@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="139" height="73" viewBox="0 0 139 73" role="img" aria-labelledby="tab-cli-title tab-cli-desc">
+<title id="tab-cli-title">CLI</title>
+<desc id="tab-cli-desc">Open CLI</desc>
+
+<path d="M0 64H139V73H0Z" fill="#151613"/>
+<path d="M2 62V22L18 6H122L137 22V62Z" fill="#D2FA42" stroke="#151613" stroke-linejoin="round" stroke-width="5"/>
+<text x="33.0" y="46" fill="#151613" stroke="none" font-family="Arial, Helvetica, sans-serif" font-size="27" font-weight="800" textLength="57" lengthAdjust="spacingAndGlyphs">CLI</text><path d="M109 44l12-12M109 32h12v12" fill="none" stroke="#151613" stroke-width="3.5" stroke-linejoin="round"/>
+</svg>

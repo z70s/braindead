@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_tag:
-        description: "Expected version, e.g. v0.9.0. Builds archives only."
+        description: "Expected version, e.g. v1.0.0. Builds archives only."
         type: string
         required: true
 
@@ -45,7 +45,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python scripts/package.py --verify-only --tag "$PACKAGE_TAG"
-      - run: python -B -m unittest discover -s scripts -p test_verify_install.py
+      - run: python -B -m unittest discover -s scripts -p 'test_*.py'
       - uses: dtolnay/rust-toolchain@stable
       - run: python scripts/notices.py --check
 
@@ -53,7 +53,7 @@ jobs:
     name: build (${{ matrix.target }})
     needs: verify
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - { os: windows-latest, target: x86_64-pc-windows-msvc }

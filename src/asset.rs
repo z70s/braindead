@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
@@ -243,6 +243,10 @@ struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     component: Option<String>,
     active: u32,
+    /// Set only on path-owned onboarding records. False means an explicit
+    /// activation pinned the user's selection across later source updates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    follow_source: Option<bool>,
     versions: Vec<Version>,
     created: String,
     updated: String,
@@ -437,6 +441,43 @@ pub(crate) fn attachment_intact(
         })
 }
 
+/// A batch can include many never-before-seen paths. Build the recovery
+/// lookup at most once per scan. Every match is still checked against the
+/// current owner and source under the library lock.
+#[derive(Default)]
+pub(crate) struct OnboardSources {
+    by_source: Option<BTreeMap<String, String>>,
+}
+
+impl OnboardSources {
+    fn lookup(&mut self, store: &Store, assets: &Path, source: &str) -> Result<Option<Record>> {
+        if self.by_source.is_none() {
+            let mut ids = record_ids(assets)?;
+            ids.sort();
+            let mut by_source = BTreeMap::new();
+            for id in ids.into_iter().take(MAX_RECORDS) {
+                if let Ok(Some(record)) = load(assets, &id)
+                    && record.access.owned(store)
+                    && let Some(key) = record.source
+                    && key.starts_with("onboard:")
+                {
+                    by_source.entry(key).or_insert(id);
+                }
+            }
+            self.by_source = Some(by_source);
+        }
+        let Some(id) = self.by_source.as_ref().and_then(|m| m.get(source)) else {
+            return Ok(None);
+        };
+        let record = load(assets, id)?.context("Missing onboarding source")?;
+        ensure!(
+            record.access.owned(store) && record.source.as_deref() == Some(source),
+            "Onboarding source changed during import"
+        );
+        Ok(Some(record))
+    }
+}
+
 /// Stores an attachment original (e.g. from an Obsidian vault) and returns
 /// its asset ID and matching version, which can differ from the active one.
 /// Opens the library itself, so callers must not hold one.
@@ -481,6 +522,194 @@ pub(crate) fn import_attachment(
         .as_u64()
         .context("Missing attachment version")?;
     Ok((id.to_owned(), u32::try_from(version)?))
+}
+
+/// One onboarding candidate: inert, already bounded bytes of a project file.
+/// `source` is the deterministic origin that identifies the record later.
+pub(crate) struct Onboard<'a> {
+    pub(crate) source: &'a str,
+    pub(crate) file_name: &'a str,
+    pub(crate) kind: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) tags: &'a [String],
+    pub(crate) description: Option<&'a str>,
+    pub(crate) bytes: &'a [u8],
+    pub(crate) previous: Option<&'a str>,
+}
+
+/// A stored onboarding original: always owned by this game and private.
+pub(crate) struct Onboarded {
+    pub(crate) id: String,
+    pub(crate) version: u32,
+    /// Style the record carries from an explicit user decision, if visible.
+    pub(crate) style: Option<String>,
+    pub(crate) image: bool,
+}
+
+/// Stored format and base kind from magic bytes and extension, or `None`
+/// when the content contradicts its extension. Never parses beyond the head.
+pub(crate) fn detect(file_name: &str, bytes: &[u8]) -> Option<(String, &'static str)> {
+    let format = sniff(&bytes[..bytes.len().min(HEAD)], &ext_of(file_name)).ok()?;
+    let kind = kind_for(&format);
+    Some((format, kind))
+}
+
+/// Imports or re-versions an onboarding original under the caller's library
+/// lock. Reuses the record with the same `source` that this game owns
+/// privately (the previous ID first). A matching record that is no longer
+/// private, or content that fails validation, declines with `Ok(None)`.
+/// User-managed metadata of an existing record is never replaced.
+pub(crate) fn onboard_original(
+    store: &Store,
+    lib: &Library,
+    req: &Onboard<'_>,
+    sources: &mut OnboardSources,
+) -> Result<Option<Onboarded>> {
+    let source = clean(req.source, "source", 500, false)?;
+    let file_name = clean(req.file_name, "file name", 255, false)?;
+    ensure!(!file_name.contains(['/', '\\']), "Invalid file name");
+    ensure!(
+        !req.bytes.is_empty() && req.bytes.len() as u64 <= MAX_FILE,
+        "Unsupported original size"
+    );
+    let kind = check_kind(req.kind)?;
+    let Some((format, _)) = detect(&file_name, req.bytes) else {
+        return Ok(None);
+    };
+    let image = IMAGE_FORMATS.contains(&format.as_str());
+    if image && (req.bytes.len() as u64 > MAX_IMAGE || crate::visual::analyze(req.bytes).is_err()) {
+        return Ok(None);
+    }
+    let dirs = Dirs {
+        assets: lib.dir("assets")?,
+        blobs: lib.dir("blobs")?,
+    };
+    let same_origin =
+        |r: &Record| r.access.owned(store) && r.source.as_deref() == Some(source.as_str());
+    let mut existing = req
+        .previous
+        .filter(|id| check_id(id).is_ok())
+        .and_then(|id| load(&dirs.assets, id).ok().flatten())
+        .filter(same_origin);
+    if existing.is_none() {
+        existing = sources.lookup(store, &dirs.assets, &source)?;
+    }
+    if existing
+        .as_ref()
+        .is_some_and(|r| r.access.scope() != "private" || r.follow_source.is_none())
+    {
+        // A public source label alone cannot grant an automatic right to
+        // change a manually created or subsequently shared record.
+        return Ok(None);
+    }
+    let meta = if existing.is_some() {
+        Meta {
+            onboarding: true,
+            ..Meta::default()
+        }
+    } else {
+        Meta {
+            name: Some(clean(req.name, "name", 120, false)?),
+            kind: Some(kind),
+            tags: Some(clean_tags(req.tags)?),
+            description: req
+                .description
+                .map(|d| clean(d, "description", 4000, true))
+                .transpose()?,
+            source: Some(source),
+            onboarding: true,
+            ..Meta::default()
+        }
+    };
+    let staged = stage(&dirs.blobs, req.bytes)?;
+    let out = store_original(
+        store,
+        &dirs,
+        existing,
+        Some("private"),
+        file_name,
+        staged,
+        meta,
+    )?;
+    let id = out["id"]
+        .as_str()
+        .context("Onboarding import returned no id")?
+        .to_owned();
+    let version = u32::try_from(out["version"].as_u64().context("Missing version")?)?;
+    let rec = visible_record(store, &dirs.assets, &id)?;
+    ensure!(
+        rec.access.owned(store) && rec.access.scope() == "private",
+        "Onboarding produced a foreign record"
+    );
+    let style = rec
+        .style
+        .filter(|s| crate::style::visible(store, lib, s).unwrap_or(false));
+    if let Some(paths) = &mut sources.by_source {
+        paths.insert(req.source.to_owned(), id.clone());
+    }
+    Ok(Some(Onboarded {
+        id,
+        version,
+        style,
+        image,
+    }))
+}
+
+/// Read a managed record's explicit style without importing the file again.
+pub(crate) fn onboard_style(
+    store: &Store,
+    lib: &Library,
+    id: &str,
+    source: &str,
+) -> Result<Option<String>> {
+    let rec = visible_record(store, &lib.dir("assets")?, id)?;
+    ensure!(
+        rec.access.owned(store)
+            && rec.access.scope() == "private"
+            && rec.follow_source.is_some()
+            && rec.source.as_deref() == Some(source),
+        "Expected an owned onboarding record"
+    );
+    Ok(rec.style)
+}
+
+/// Palette (`#rrggbb`, share) of the active version of a visible image
+/// asset; empty for other assets. Used for derived style suggestions.
+pub(crate) fn palette(store: &Store, lib: &Library, id: &str) -> Result<Vec<(String, f64)>> {
+    if check_id(id).is_err() {
+        return Ok(Vec::new());
+    }
+    let assets = lib.dir("assets")?;
+    let Some(rec) = load(&assets, id)
+        .ok()
+        .flatten()
+        .filter(|r| r.access.visible(store))
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(colors) = rec
+        .current()
+        .visual
+        .as_ref()
+        .and_then(|v| v["palette"].as_array())
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(colors
+        .iter()
+        .filter_map(|c| {
+            let hex = c["hex"].as_str()?;
+            let share = c["share"].as_f64()?;
+            let valid = hex.len() == 7
+                && hex.starts_with('#')
+                && hex[1..]
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+            (valid && share.is_finite() && (0.0..=1.0).contains(&share))
+                .then(|| (hex.to_owned(), share))
+        })
+        .take(16)
+        .collect())
 }
 
 // ---------------------------------------------------------------- actions
@@ -583,6 +812,7 @@ fn import(store: &Store, lib: &Library, d: &Dirs, input: &Input) -> Result<Value
         area,
         component,
         style,
+        onboarding: false,
     };
     store_original(
         store,
@@ -598,6 +828,7 @@ fn import(store: &Store, lib: &Library, d: &Dirs, input: &Input) -> Result<Value
 /// Validated metadata of one import; `None` keeps the current value.
 #[derive(Default)]
 struct Meta {
+    onboarding: bool,
     name: Option<String>,
     kind: Option<String>,
     tags: Option<Vec<String>>,
@@ -622,6 +853,7 @@ fn store_original(
     meta: Meta,
 ) -> Result<Value> {
     let Meta {
+        onboarding,
         name,
         kind,
         tags,
@@ -670,6 +902,13 @@ fn store_original(
                     if let Some(deps) = dependencies {
                         rec.versions[i].dependencies = deps;
                     }
+                    if onboarding
+                        && rec.follow_source == Some(true)
+                        && rec.active != rec.versions[i].version
+                    {
+                        check_dependencies(store, d, &rec.versions[i].dependencies, Some(&rec.id))?;
+                        rec.active = rec.versions[i].version;
+                    }
                     (rec, true)
                 }
                 None => {
@@ -696,19 +935,29 @@ fn store_original(
                         )?,
                     };
                     rec.versions.push(new_version(next, deps, visual));
-                    rec.active = next;
+                    if !onboarding || rec.follow_source != Some(false) {
+                        rec.active = next;
+                    }
+                    if !onboarding && rec.follow_source.is_some() {
+                        rec.follow_source = Some(false);
+                    }
                     (rec, false)
                 }
             }
         }
         None => {
             let access = Access::new(store, scope)?;
-            if let Some(same) = all_records(&d.assets)?.into_iter().find(|r| {
-                r.access.scope() == access.scope()
-                    && r.access.visible(store)
-                    && r.access.owned(store)
-                    && r.versions.iter().any(|v| v.sha256 == sha256)
-            }) {
+            // Deduplicate blobs for every import. Keep independently versioned
+            // records for different managed paths, even for identical bytes.
+            if !onboarding
+                && let Some(same) = all_records(&d.assets)?.into_iter().find(|r| {
+                    r.follow_source.is_none()
+                        && r.access.scope() == access.scope()
+                        && r.access.visible(store)
+                        && r.access.owned(store)
+                        && r.versions.iter().any(|v| v.sha256 == sha256)
+                })
+            {
                 let version = same
                     .versions
                     .iter()
@@ -752,6 +1001,7 @@ fn store_original(
                 area: None,
                 component: None,
                 active: 1,
+                follow_source: onboarding.then_some(true),
                 versions: vec![new_version(1, dependencies.unwrap_or_default(), visual)],
                 created: now.clone(),
                 updated: now.clone(),
@@ -773,6 +1023,9 @@ fn store_original(
         rec.description = description;
     }
     if source.is_some() {
+        if !onboarding && rec.source != source {
+            rec.follow_source = None;
+        }
         rec.source = source;
     }
     if asset_id.is_some() {
@@ -1279,8 +1532,11 @@ fn activate(store: &Store, d: &Dirs, input: &Input) -> Result<Value> {
     verify_original(&d.blobs, selected)?;
     check_dependencies(store, d, &selected.dependencies, Some(id))?;
     let changed = rec.active != version;
-    if changed {
+    if changed || rec.follow_source == Some(true) {
         rec.active = version;
+        if rec.follow_source.is_some() {
+            rec.follow_source = Some(false);
+        }
         rec.updated = now();
         save(&d.assets, &rec)?;
     }

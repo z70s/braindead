@@ -9,6 +9,32 @@ braindead brief --path src/server/Pricing.luau --query "bulk discount"
 
 By default a single code location can appear as `line` and optionally `symbol` beside a note's `path`. Check those fields in `memories` and `tests` as well as `files`. A path by itself gives no line guarantee. An explicit `--path` keeps a separate file row when space permits. Use `source --path FILE --line N --limit 12` to verify the current implementation.
 
+## Choose how much code to inspect
+
+Start with the default brief. For a clear match to a small set of game-specific
+rules, fixes or decisions, Braindead reads the linked Luau files directly,
+checks their fingerprints and parses those files. This works before the first
+index build and when an index already exists. The response includes the full
+selected rule text and `source_status: "unchanged"`. A single matching public
+method can provide a symbol and line.
+
+Look for `mode: "memory"` and `partial: true`. The project-wide code and graph
+search was skipped. Empty arrays in this mode cannot establish that the game
+has no callers, tests or diagnostics. If the note answers the question, stop
+there. To investigate dependencies or check for other matches, repeat the
+same query with `--detail full`.
+
+```sh
+braindead brief --query "Orchid prune cycle"
+braindead brief --query "Orchid prune cycle" --detail full
+```
+
+An ambiguous match, a stale source, missing evidence or a rule that will
+not fit in full triggers the ordinary indexed search. Explicit paths and
+limits also use that search. Full mode still honors scope, filters, limits
+and budget. A full brief can itself be partial if too much evidence matches.
+Use `get --id ID` for one complete note.
+
 ## Load more only when needed
 
 Use the smallest search response that answers the question. These are alternatives for the same lookup.

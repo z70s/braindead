@@ -1,0 +1,1023 @@
+{
+  "setup": {
+    "version": "braindead 1.0.0",
+    "exe_sha256": "388a368b0b32704655580225aa15a09e2ad445b5ed2a39fd9e3e76a778fa0ed7",
+    "fixture_sha256": "5371167655e77d859eceb20e35924bc22edb28d060e558045a468d53aaac1e2c",
+    "source_verification_s": 156.867468,
+    "notes": {
+      "count": 104,
+      "reused_project_notes": true,
+      "init_s": 0.0,
+      "seed_s": 0.0,
+      "validation_s": 3.425519,
+      "sha256": "c0951192ea4da9f5e7b115812b484ea66796ae2cf2cbfb9a2dbf19ab0ac61d9a"
+    },
+    "index_s": 5.005409,
+    "stats": {
+      "bytes": 2518337,
+      "cache": "created",
+      "cache_written": true,
+      "check": "fast",
+      "files": 5000,
+      "parsed": 5000,
+      "read": 5000,
+      "removed": 0,
+      "reused": 0,
+      "schema": 5,
+      "skipped": 0,
+      "trusted": 0
+    },
+    "lune": "lune 0.10.5"
+  },
+  "preflight": {
+    "cache_s": 0.28716329999951995,
+    "elapsed_s": 8.73988939999981,
+    "combinations_tested": 18,
+    "runner_pass": 4,
+    "brief": {
+      "B": {
+        "brief_s": 0.15373,
+        "brief_mode": "memory",
+        "pairs": [
+          0,
+          1
+        ],
+        "partial": true,
+        "note_count": 2,
+        "file_count": 0,
+        "error": null,
+        "estimated_tokens": 244,
+        "elapsed_s": 0.1557547
+      },
+      "A": {
+        "brief_s": 0.180953,
+        "brief_mode": "memory",
+        "pairs": [
+          0,
+          1
+        ],
+        "partial": true,
+        "note_count": 2,
+        "file_count": 0,
+        "error": null,
+        "estimated_tokens": 229,
+        "elapsed_s": 0.1881774
+      }
+    }
+  },
+  "encoding": "cl100k_base",
+  "tiktoken": "0.14.0",
+  "fixture": {
+    "modules": 5000,
+    "lines": 101000,
+    "bytes": 2518337,
+    "notes": 104,
+    "sha256": "5371167655e77d859eceb20e35924bc22edb28d060e558045a468d53aaac1e2c"
+  },
+  "shared": {
+    "A5": {
+      "launch": 195,
+      "final": 5,
+      "other_input": 0,
+      "other_output": 0,
+      "startup_input": 8,
+      "startup_output": 267
+    },
+    "A6": {
+      "launch": 195,
+      "final": 5,
+      "other_input": 0,
+      "other_output": 0,
+      "startup_input": 8,
+      "startup_output": 267
+    },
+    "G5": {
+      "launch": 195,
+      "final": 5,
+      "other_input": 0,
+      "other_output": 0,
+      "startup_input": 8,
+      "startup_output": 267
+    },
+    "G6": {
+      "launch": 195,
+      "final": 5,
+      "other_input": 0,
+      "other_output": 0,
+      "startup_input": 8,
+      "startup_output": 267
+    },
+    "O5": {
+      "launch": 195,
+      "final": 5,
+      "other_input": 0,
+      "other_output": 0,
+      "startup_input": 8,
+      "startup_output": 267
+    },
+    "O6": {
+      "launch": 195,
+      "final": 5,
+      "other_input": 0,
+      "other_output": 0,
+      "startup_input": 8,
+      "startup_output": 267
+    }
+  },
+  "tasks": [
+    {
+      "slot": "A5",
+      "job": "A",
+      "arm": "local",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 33,
+          "at_s": 0.000239,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 10,
+          "output": 114,
+          "at_s": 4.78691,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3
+        },
+        {
+          "action": "read",
+          "input": 32,
+          "output": 376,
+          "at_s": 11.569969,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 34,
+          "output": 3,
+          "at_s": 18.943354,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 237.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 4.78691,
+      "full_evidence_s": 4.78691,
+      "first_write_s": 18.713642,
+      "verified_s": 18.943213,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 18.943354,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 85,
+      "tool_output": 526,
+      "normalized_tokens": 848.5
+    },
+    {
+      "slot": "A5",
+      "job": "B",
+      "arm": "brief",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 228,
+          "at_s": 0.161366,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 2,
+          "file_count": 0,
+          "brief_s": 0.159618,
+          "partial": true
+        },
+        {
+          "action": "read",
+          "input": 36,
+          "output": 373,
+          "at_s": 4.385918,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 38,
+          "output": 3,
+          "at_s": 9.35557,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 237.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 0.161366,
+      "full_evidence_s": 0.161366,
+      "first_write_s": 9.166569,
+      "verified_s": 9.355458,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 2,
+      "calls": 3,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 9.35557,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 83,
+      "tool_output": 604,
+      "normalized_tokens": 924.5
+    },
+    {
+      "slot": "A6",
+      "job": "A",
+      "arm": "brief",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 212,
+          "at_s": 0.161983,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 2,
+          "file_count": 0,
+          "brief_s": 0.16007,
+          "partial": true
+        },
+        {
+          "action": "read",
+          "input": 32,
+          "output": 376,
+          "at_s": 5.163558,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 34,
+          "output": 3,
+          "at_s": 9.365659,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 237.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 0.161983,
+      "full_evidence_s": 0.161983,
+      "first_write_s": 9.232473,
+      "verified_s": 9.365544,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 2,
+      "calls": 3,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 9.365659,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 75,
+      "tool_output": 591,
+      "normalized_tokens": 903.5
+    },
+    {
+      "slot": "A6",
+      "job": "B",
+      "arm": "local",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 35,
+          "at_s": 0.00012,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 11,
+          "output": 137,
+          "at_s": 4.341598,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3
+        },
+        {
+          "action": "read",
+          "input": 36,
+          "output": 373,
+          "at_s": 10.498791,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 38,
+          "output": 3,
+          "at_s": 14.626827,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 237.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 4.341598,
+      "full_evidence_s": 4.341598,
+      "first_write_s": 14.422417,
+      "verified_s": 14.626691,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 14.626827,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 94,
+      "tool_output": 548,
+      "normalized_tokens": 879.5
+    },
+    {
+      "slot": "G5",
+      "job": "A",
+      "arm": "local",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 33,
+          "at_s": 5.2e-05,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 10,
+          "output": 114,
+          "at_s": 12.528029,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3
+        },
+        {
+          "action": "read",
+          "input": 32,
+          "output": 376,
+          "at_s": 21.490958,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 34,
+          "output": 3,
+          "at_s": 33.671314,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 237.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 12.528029,
+      "full_evidence_s": 12.528029,
+      "first_write_s": 33.499313,
+      "verified_s": 33.671239,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 33.671314,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 85,
+      "tool_output": 526,
+      "normalized_tokens": 848.5
+    },
+    {
+      "slot": "G5",
+      "job": "B",
+      "arm": "brief",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 228,
+          "at_s": 0.153323,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 2,
+          "file_count": 0,
+          "brief_s": 0.150848,
+          "partial": true
+        },
+        {
+          "action": "read",
+          "input": 36,
+          "output": 373,
+          "at_s": 9.537665,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 38,
+          "output": 3,
+          "at_s": 17.321672,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 237.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 0.153323,
+      "full_evidence_s": 0.153323,
+      "first_write_s": 17.194987,
+      "verified_s": 17.321606,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 2,
+      "calls": 3,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 17.321672,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 83,
+      "tool_output": 604,
+      "normalized_tokens": 924.5
+    },
+    {
+      "slot": "G6",
+      "job": "A",
+      "arm": "brief",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 212,
+          "at_s": 0.103832,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 2,
+          "file_count": 0,
+          "brief_s": 0.102254,
+          "partial": true
+        },
+        {
+          "action": "read",
+          "input": 32,
+          "output": 376,
+          "at_s": 5.699424,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 34,
+          "output": 3,
+          "at_s": 12.252508,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 237.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 0.103832,
+      "full_evidence_s": 0.103832,
+      "first_write_s": 12.156543,
+      "verified_s": 12.252434,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 2,
+      "calls": 3,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 12.252508,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 75,
+      "tool_output": 591,
+      "normalized_tokens": 903.5
+    },
+    {
+      "slot": "G6",
+      "job": "B",
+      "arm": "local",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 35,
+          "at_s": 5.8e-05,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 11,
+          "output": 137,
+          "at_s": 22.74401,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3
+        },
+        {
+          "action": "read",
+          "input": 36,
+          "output": 373,
+          "at_s": 29.090493,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 38,
+          "output": 3,
+          "at_s": 37.424597,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 237.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 22.74401,
+      "full_evidence_s": 22.74401,
+      "first_write_s": 37.308178,
+      "verified_s": 37.424522,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 37.424597,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 94,
+      "tool_output": 548,
+      "normalized_tokens": 879.5
+    },
+    {
+      "slot": "O5",
+      "job": "A",
+      "arm": "local",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 33,
+          "at_s": 0.000375,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 10,
+          "output": 114,
+          "at_s": 2.903482,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3
+        },
+        {
+          "action": "read",
+          "input": 32,
+          "output": 376,
+          "at_s": 5.965694,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 34,
+          "output": 3,
+          "at_s": 9.020401,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 237.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 2.903482,
+      "full_evidence_s": 2.903482,
+      "first_write_s": 8.914952,
+      "verified_s": 9.020023,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 9.020401,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 85,
+      "tool_output": 526,
+      "normalized_tokens": 848.5
+    },
+    {
+      "slot": "O5",
+      "job": "B",
+      "arm": "brief",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 228,
+          "at_s": 0.135795,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 2,
+          "file_count": 0,
+          "brief_s": 0.133292,
+          "partial": true
+        },
+        {
+          "action": "read",
+          "input": 36,
+          "output": 373,
+          "at_s": 3.040026,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 38,
+          "output": 3,
+          "at_s": 6.419079,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 237.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 0.135795,
+      "full_evidence_s": 0.135795,
+      "first_write_s": 6.299723,
+      "verified_s": 6.418711,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 2,
+      "calls": 3,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 6.419079,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 83,
+      "tool_output": 604,
+      "normalized_tokens": 924.5
+    },
+    {
+      "slot": "O6",
+      "job": "A",
+      "arm": "brief",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 212,
+          "at_s": 0.126671,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 2,
+          "file_count": 0,
+          "brief_s": 0.116919,
+          "partial": true
+        },
+        {
+          "action": "read",
+          "input": 32,
+          "output": 376,
+          "at_s": 2.775002,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 34,
+          "output": 3,
+          "at_s": 5.531835,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 237.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 0.126671,
+      "full_evidence_s": 0.126671,
+      "first_write_s": 5.429549,
+      "verified_s": 5.531574,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 2,
+      "calls": 3,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 5.531835,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 75,
+      "tool_output": 591,
+      "normalized_tokens": 903.5
+    },
+    {
+      "slot": "O6",
+      "job": "B",
+      "arm": "local",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 35,
+          "at_s": 0.00031,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 11,
+          "output": 137,
+          "at_s": 2.564295,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3
+        },
+        {
+          "action": "read",
+          "input": 36,
+          "output": 373,
+          "at_s": 5.198451,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 38,
+          "output": 3,
+          "at_s": 8.022233,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 237.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 2.564295,
+      "full_evidence_s": 2.564295,
+      "first_write_s": 7.901134,
+      "verified_s": 8.021985,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 8.022233,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 94,
+      "tool_output": 548,
+      "normalized_tokens": 879.5
+    }
+  ],
+  "summary": {
+    "local": {
+      "tasks": 6,
+      "passed": 6,
+      "first_pass": 6,
+      "timeouts": 0,
+      "failed_patches": 0,
+      "calls": 24,
+      "tool_input": 537,
+      "tool_output": 3222,
+      "shared_half": 1425.0,
+      "normalized_tokens": 5184.0,
+      "charged_s": 121.708726,
+      "normalized_tokens_per_success": 864.0,
+      "charged_s_per_success": 20.284788,
+      "first_evidence_s_stats": {
+        "n": 6,
+        "median": 4.564254,
+        "mean": 8.311387
+      },
+      "full_evidence_s_stats": {
+        "n": 6,
+        "median": 4.564254,
+        "mean": 8.311387
+      },
+      "first_write_s_stats": {
+        "n": 6,
+        "median": 16.56803,
+        "mean": 20.126606
+      },
+      "verified_s_stats": {
+        "n": 6,
+        "median": 16.784952,
+        "mean": 20.284612
+      },
+      "normalized_tokens_stats": {
+        "n": 6,
+        "median": 864.0,
+        "mean": 864.0
+      },
+      "first_lookup_pairs": 12,
+      "first_lookup_notes": 18,
+      "first_lookup_recall": 1.0,
+      "first_lookup_precision": 0.6666666666666666,
+      "full_evidence": 6,
+      "rechecked": 6
+    },
+    "brief": {
+      "tasks": 6,
+      "passed": 6,
+      "first_pass": 6,
+      "timeouts": 0,
+      "failed_patches": 0,
+      "calls": 18,
+      "tool_input": 474,
+      "tool_output": 3585,
+      "shared_half": 1425.0,
+      "normalized_tokens": 5484.0,
+      "charged_s": 60.246323,
+      "normalized_tokens_per_success": 914.0,
+      "charged_s_per_success": 10.041054,
+      "first_evidence_s_stats": {
+        "n": 6,
+        "median": 0.144559,
+        "mean": 0.140495
+      },
+      "full_evidence_s_stats": {
+        "n": 6,
+        "median": 0.144559,
+        "mean": 0.140495
+      },
+      "first_write_s_stats": {
+        "n": 6,
+        "median": 9.199521,
+        "mean": 9.913307
+      },
+      "verified_s_stats": {
+        "n": 6,
+        "median": 9.360501,
+        "mean": 10.040888
+      },
+      "normalized_tokens_stats": {
+        "n": 6,
+        "median": 914.0,
+        "mean": 914.0
+      },
+      "first_lookup_pairs": 12,
+      "first_lookup_notes": 12,
+      "first_lookup_recall": 1.0,
+      "first_lookup_precision": 1.0,
+      "full_evidence": 6,
+      "rechecked": 6
+    }
+  },
+  "pairs": [
+    {
+      "job": "A",
+      "local": "A5",
+      "brief": "A6",
+      "brief_minus_local": {
+        "first_evidence_s": -4.624927,
+        "full_evidence_s": -4.624927,
+        "first_write_s": -9.481169,
+        "verified_s": -9.577669,
+        "normalized_tokens": 55.0,
+        "calls": -1
+      }
+    },
+    {
+      "job": "B",
+      "local": "A6",
+      "brief": "A5",
+      "brief_minus_local": {
+        "first_evidence_s": -4.180232,
+        "full_evidence_s": -4.180232,
+        "first_write_s": -5.255848,
+        "verified_s": -5.271233,
+        "normalized_tokens": 45.0,
+        "calls": -1
+      }
+    },
+    {
+      "job": "A",
+      "local": "G5",
+      "brief": "G6",
+      "brief_minus_local": {
+        "first_evidence_s": -12.424197,
+        "full_evidence_s": -12.424197,
+        "first_write_s": -21.34277,
+        "verified_s": -21.418805,
+        "normalized_tokens": 55.0,
+        "calls": -1
+      }
+    },
+    {
+      "job": "B",
+      "local": "G6",
+      "brief": "G5",
+      "brief_minus_local": {
+        "first_evidence_s": -22.590687,
+        "full_evidence_s": -22.590687,
+        "first_write_s": -20.113191,
+        "verified_s": -20.102916,
+        "normalized_tokens": 45.0,
+        "calls": -1
+      }
+    },
+    {
+      "job": "A",
+      "local": "O5",
+      "brief": "O6",
+      "brief_minus_local": {
+        "first_evidence_s": -2.776811,
+        "full_evidence_s": -2.776811,
+        "first_write_s": -3.485403,
+        "verified_s": -3.488449,
+        "normalized_tokens": 55.0,
+        "calls": -1
+      }
+    },
+    {
+      "job": "B",
+      "local": "O6",
+      "brief": "O5",
+      "brief_minus_local": {
+        "first_evidence_s": -2.4285,
+        "full_evidence_s": -2.4285,
+        "first_write_s": -1.601411,
+        "verified_s": -1.603274,
+        "normalized_tokens": 45.0,
+        "calls": -1
+      }
+    }
+  ]
+}

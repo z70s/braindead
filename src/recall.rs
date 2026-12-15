@@ -592,7 +592,37 @@ pub(crate) fn generic(term: &str) -> bool {
     )
 }
 
-fn score<'q>(entry: &Entry, query: &'q Query, related: &[String]) -> Match<'q> {
+// An individual query part can only contribute once. Build its candidate
+// signals once per request rather than allocating them for every note.
+fn coverage_signals(query: &Query) -> Vec<Vec<Signal<'_>>> {
+    query
+        .parts
+        .iter()
+        .map(|(literals, found)| {
+            let meanings: Vec<_> = found
+                .keys()
+                .filter(|c| !broad_concept(c))
+                .map(|&c| Signal::Concept(c))
+                .collect();
+            if meanings.is_empty() {
+                literals
+                    .iter()
+                    .filter(|term| !generic(term))
+                    .map(|term| Signal::Literal(term.as_str()))
+                    .collect()
+            } else {
+                meanings
+            }
+        })
+        .collect()
+}
+
+fn score<'q>(
+    entry: &Entry,
+    query: &'q Query,
+    related: &[String],
+    parts: &[Vec<Signal<'q>>],
+) -> Match<'q> {
     let mut result = Match::default();
     if query.terms.is_empty() {
         return result;
@@ -615,8 +645,16 @@ fn score<'q>(entry: &Entry, query: &'q Query, related: &[String]) -> Match<'q> {
         if text.is_empty() {
             continue;
         }
+        if remaining.is_empty() && query.concepts.is_empty() && (phrase || query.phrase.len() < 2) {
+            break;
+        }
         let terms = tokens(text);
-        let sequence: Vec<_> = words(text).map(str::to_lowercase).collect();
+        let sequence: Vec<_> = if !query.concepts.is_empty() || (!phrase && query.phrase.len() > 1)
+        {
+            words(text).map(str::to_lowercase).collect()
+        } else {
+            Vec::new()
+        };
         if !phrase
             && query.phrase.len() > 1
             && sequence
@@ -671,32 +709,15 @@ fn score<'q>(entry: &Entry, query: &'q Query, related: &[String]) -> Match<'q> {
     // meaning, such as "dies" and "respawn", cover one part, not two. A part
     // with a specific concept is identified by that meaning alone, so its
     // literal spelling cannot cover it a second time.
-    if query.parts.len() > 1 {
+    if parts.len() > 1 && result.evidence.len() > 1 {
         let mut used = HashSet::new();
         let mut covered = 0usize;
-        for (literals, found) in &query.parts {
-            let meanings: Vec<_> = found
-                .keys()
-                .filter(|c| !broad_concept(c))
-                .map(|&c| Signal::Concept(c))
-                .collect();
-            let candidates = if meanings.is_empty() {
-                literals
-                    .iter()
-                    .filter(|term| !generic(term))
-                    .map(|term| Signal::Literal(term.as_str()))
-                    .collect()
-            } else {
-                meanings
-            };
-            let hit = candidates.into_iter().find(|signal| {
-                !used.contains(signal)
-                    && match signal {
-                        Signal::Concept(c) => matched.contains_key(c),
-                        Signal::Literal(_) => result.evidence.iter().any(|(s, _)| s == signal),
-                    }
-            });
-            if let Some(signal) = hit {
+        let evidence: HashSet<_> = result.evidence.iter().map(|(s, _)| *s).collect();
+        for candidates in parts {
+            if let Some(&signal) = candidates
+                .iter()
+                .find(|&s| evidence.contains(s) && !used.contains(s))
+            {
                 used.insert(signal);
                 covered += 1;
             }
@@ -744,7 +765,7 @@ pub fn recall(store: &Store, command: &str, args: &Args) -> Result<Value> {
     recall_with_focus(store, command, args, None, |_| true)
 }
 
-fn known_ids(args: &Args) -> Result<HashSet<&str>> {
+pub(crate) fn known_ids(args: &Args) -> Result<HashSet<&str>> {
     let raw = args.known.as_deref().unwrap_or_default();
     ensure!(raw.len() <= 16_384, "Too many known IDs");
     let known: HashSet<_> = raw
@@ -786,7 +807,7 @@ pub(crate) fn recall_with_focus(
     command: &str,
     args: &Args,
     focus: Option<&str>,
-    accept: impl Fn(&Entry) -> bool,
+    mut accept: impl FnMut(&Entry) -> bool,
 ) -> Result<Value> {
     let direct = |e: &Entry| focus.is_some() && e.path.as_deref() == focus;
     let context = command == "context";
@@ -815,11 +836,13 @@ pub(crate) fn recall_with_focus(
     let mut seen = std::collections::HashSet::new();
     let mut frequencies = HashMap::<&str, Frequency<'_>>::new();
     let mut matches = Vec::with_capacity(entries.len());
+    let parts = coverage_signals(&query);
     for e in &entries {
         let matched = score(
             e,
             &query,
             related.get(&e.scope).map(Vec::as_slice).unwrap_or_default(),
+            &parts,
         );
         let freq = frequencies.entry(&e.scope).or_default();
         freq.documents += 1;

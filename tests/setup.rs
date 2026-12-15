@@ -68,6 +68,7 @@ fn upgrades_original_agent_block_and_preserves_custom_guides() {
         include_str!("fixtures/agent-v050.md"),
         include_str!("fixtures/agent-v060.md"),
         include_str!("fixtures/agent-v070.md"),
+        include_str!("fixtures/agent-v090.md"),
     ] {
         let game = workspace.game(&format!("Upgrade-{}", old.len()));
         let customized = old.replace("Braindead memory", "Personal notes");
@@ -86,6 +87,100 @@ fn upgrades_original_agent_block_and_preserves_custom_guides() {
             customized
         );
     }
+}
+
+#[test]
+fn selected_custom_rojo_game_does_not_initialize_the_parent_repo() {
+    let workspace = Workspace::new();
+    let repo = workspace.0.path().join("repo");
+    let game = repo.join("games/Harbor");
+    fs::create_dir_all(game.join("src")).unwrap();
+    fs::write(
+        game.join("Harbor.project.json"),
+        r#"{"name":"Harbor","tree":{"$className":"DataModel","ServerScriptService":{"$path":"src"}}}"#,
+    )
+    .unwrap();
+    let other = workspace.game("Island");
+    fs::write(
+        other.join("renium.project.jsonc"),
+        r#"{"schemaVersion":1,"name":"Island"}"#,
+    )
+    .unwrap();
+    let preview = workspace.cli(&repo, &["onboard", "--action", "preview"]);
+    assert_eq!(preview["select_root"], true, "{preview}");
+    assert!(
+        preview["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == "games/Harbor")
+    );
+    workspace.cli(&game.join("src"), &["init"]);
+    assert!(game.join(".braindead").is_dir());
+    assert!(!repo.join(".braindead").exists());
+    assert!(!game.join("src/.braindead").exists());
+    assert!(!other.join(".braindead").exists());
+}
+
+#[test]
+fn initialized_collection_cannot_read_game_contents_or_cross_new_boundaries() {
+    let workspace = Workspace::new();
+    let repo = workspace.0.path().join("repo");
+    let harbor = repo.join("games/Harbor");
+    let island = workspace.game("Island");
+    let fragment = repo.join("src/Widgets");
+    for dir in [&harbor, &fragment] {
+        fs::create_dir_all(dir.join("src")).unwrap();
+    }
+    let hidden = "games/Harbor/src/PrivateFerry.luau";
+    let local = "src/Widgets/src/Panel.luau";
+    fs::write(repo.join(hidden), "return 'private receipt'").unwrap();
+    fs::write(island.join("PrivateIsland.luau"), "return 'island'").unwrap();
+    fs::write(repo.join(local), "return 'public panel'").unwrap();
+    fs::write(
+        fragment.join("default.project.json"),
+        r#"{"name":"Widgets","tree":{"$className":"Folder","$path":"src"}}"#,
+    )
+    .unwrap();
+    workspace.cli(&repo, &["init"]);
+    assert_eq!(workspace.cli(&repo, &["index"])["stats"]["files"], 2);
+    // The marker arrives *after* a warm cache already holds the script.
+    fs::write(
+        harbor.join("Harbor.project.json"),
+        r#"{"name":"Harbor","tree":{"$className":"DataModel","ServerScriptService":{"$path":"src"}}}"#,
+    )
+    .unwrap();
+    let index = workspace.cli(&repo, &["index"]);
+    assert_eq!(index["stats"]["files"], 1, "{index}");
+    assert_eq!(index["stats"]["removed"], 1, "{index}");
+    let answer = workspace.cli(&repo, &["brief", "--query", "PrivateFerry"]);
+    assert_eq!(answer["onboard"]["select_root"], true, "{answer}");
+    assert!(!answer.to_string().contains("PrivateFerry.luau"));
+    let code = workspace.cli(&repo, &["code", "--query", "PrivateFerry"]);
+    assert_eq!(code["total"], 0, "{code}");
+    for action in ["source", "brief", "code", "graph"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_braindead"))
+            .env("BRAINDEAD_HOME", workspace.0.path().join("personal"))
+            .arg("--root")
+            .arg(&repo)
+            .args(["--json", action, "--path", hidden])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{action} crossed a game boundary");
+    }
+    let linked = Command::new(env!("CARGO_BIN_EXE_braindead"))
+        .env("BRAINDEAD_HOME", workspace.0.path().join("personal"))
+        .arg("--root")
+        .arg(&repo)
+        .args([
+            "--json", "save", "--kind", "rule", "--title", "Ferry", "--text", "Hidden", "--path",
+            hidden,
+        ])
+        .output()
+        .unwrap();
+    assert!(!linked.status.success(), "A note linked into another game");
+    let panel = workspace.cli(&fragment.join("src"), &["source", "--path", local]);
+    assert_eq!(panel["text"], "return 'public panel'");
 }
 
 #[test]

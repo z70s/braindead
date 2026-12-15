@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="454" viewBox="0 0 1000 454" role="img" aria-labelledby="refund-title refund-desc">
+<title id="refund-title">Example file · Ferry refunds</title>
+<desc id="refund-desc">src/server/Harbor/FerryTickets.luau:12. Reserve the receipt ID before crediting coins. Reconnecting can replay a receipt. FerryTickets requires both Receipts and Wallet.</desc>
+<defs>
+<pattern id="refund-tone" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(32)"><circle cx="4.5" cy="4.5" r="2" fill="#151613"/></pattern>
+<pattern id="refund-dense" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(32)"><circle cx="3.5" cy="3.5" r="2" fill="#151613"/></pattern>
+<pattern id="refund-big" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(32)"><circle cx="7" cy="7" r="3" fill="#151613"/></pattern>
+</defs>
+<g stroke="#151613" stroke-linecap="round" stroke-linejoin="round" stroke-width="6">
+<path d="M47 58L93 35L932 8L945 389L34 427Z" fill="#D2FA42"/>
+<path d="M11 68H32L55 52L949 52L976 420L72 449L23 427Z" fill="#151613"/>
+<path d="M18 45H27L42 11H333L353 46H959V420H4V45Z" fill="#FFF9E6"/>
+<path d="M5 46H28L43 11H333L353 46Z" fill="#D2FA42" stroke-width="5"/>
+<path d="M18 54H951V410H18Z" fill="none" stroke="#CBC7AD" stroke-width="2"/>
+<path d="M71 57V408M78 57V408" stroke="#FF604F" stroke-width="2.5"/>
+<path d="M21 112H945M21 176H945M21 240H945M21 304H110M21 368H110M853 304H945M853 368H945" stroke="#CBC7AD" stroke-width="2.5"/>
+<circle cx="43" cy="93" r="13" fill="#151613"/>
+<circle cx="43" cy="232" r="13" fill="#151613"/>
+<circle cx="43" cy="375" r="13" fill="#151613"/>
+<path d="M31 94Q36 73 55 84M31 233Q36 212 55 223M31 376Q36 355 55 366" fill="none" stroke="#CBC7AD" stroke-width="4"/>
+<text x="70" y="38" fill="#151613" stroke="none" font-family="Consolas, Liberation Mono, Courier New, monospace" font-size="25" font-weight="700" letter-spacing="1.3">EXAMPLE / HARBOR</text><text x="103" y="97" fill="#151613" stroke="none" font-family="Consolas, Liberation Mono, Courier New, monospace" font-size="32" font-weight="700" >src/server/Harbor/FerryTickets.luau:12</text>
+<path d="M849 82Q838 106 845 119Q855 145 879 131L928 57Q947 25 919 17Q905 13 892 26L854 88Q846 103 858 108Q867 112 875 101L899 62" fill="none" stroke="#151613" stroke-width="8"/>
+<path d="M849 82Q838 106 845 119Q855 145 879 131L928 57Q947 25 919 17Q905 13 892 26L854 88Q846 103 858 108Q867 112 875 101L899 62" fill="none" stroke="#FF604F" stroke-width="4"/>
+<path d="M504 167Q561 154 622 167L622 175Q576 169 511 181Z" fill="#FF604F" stroke="none"/>
+<text x="101" y="164" fill="#151613" stroke="none" font-family="Arial, Helvetica, sans-serif" font-size="38" font-weight="800" letter-spacing="-0.6" textLength="817" lengthAdjust="spacingAndGlyphs">Reserve the receipt ID before crediting coins.</text><text x="103" y="221" fill="#151613" stroke="none" font-family="Arial, Helvetica, sans-serif" font-size="32" font-weight="500" >A reconnect can replay the same receipt.</text>
+<g transform="translate(101 265)">
+<path d="M6 38H269V110H6Z" fill="#151613"/>
+<rect width="263" height="72" y="31" fill="#D2FA42" stroke-width="5"/>
+<text x="121" y="78" fill="#151613" stroke="none" font-family="Consolas, Liberation Mono, Courier New, monospace" font-size="31" font-weight="700" text-anchor="middle">FerryTickets</text>
+<path d="M265 67H477V25H527M477 67V109H527M515 15L527 25L515 35M515 99L527 109L515 119" fill="none" stroke-width="5"/>
+<text x="296" y="54" fill="#151613" stroke="none" font-family="Consolas, Liberation Mono, Courier New, monospace" font-size="27" font-weight="700" >requires</text>
+<path d="M545-2H747V54H545ZM545 81H747V137H545Z" fill="#FFFEF7" stroke-width="5"/>
+<text x="645" y="36" fill="#151613" stroke="none" font-family="Consolas, Liberation Mono, Courier New, monospace" font-size="30" font-weight="700" text-anchor="middle">Receipts</text><text x="645" y="119" fill="#151613" stroke="none" font-family="Consolas, Liberation Mono, Courier New, monospace" font-size="30" font-weight="700" text-anchor="middle">Wallet</text>
+</g>
+<g transform="translate(991 270) scale(-.87 .87) rotate(-19)">
+<g stroke="#151613" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" fill="#FFF9E6">
+ <path d="M15 20Q-11 38-4 77Q2 111 27 119L63 121Q89 117 98 99L102 43Z" fill="#CBC7AD"/>
+ <path d="M13 57Q14 91 45 95Q85 100 93 86L104 50L89 40L23 49Z" fill="url(#refund-tone)" stroke="none"/>
+ <path d="M9 29Q4 10 20 5L53 0Q78-2 82 16Q85 35 62 38L29 44Q14 45 9 29Z"/>
+ <path d="M12 43L63 36Q82 33 87 49Q93 68 70 73L25 80Q3 82 0 64Q-2 48 12 43Z"/>
+ <path d="M16 79L60 71Q82 68 85 83Q89 99 68 105L34 111Q13 112 8 98Q3 83 16 79Z"/>
+ <path d="M76 97Q61 86 69 67L90 27Q103 7 119 18Q138 31 125 51L115 65Q130 121 78 124" />
+ <path d="M16 23Q16 15 28 14M12 59Q14 53 24 52M19 93Q22 88 30 88M101 32Q108 25 113 31" fill="none" stroke="#FFFEF7" stroke-width="6"/>
+ <path d="M103 89L115 65" fill="none" stroke-width="5"/>
+</g>
+</g>
+</g>
+
+</svg>

@@ -9,6 +9,92 @@ use std::{
 use serde_json::{Value, json};
 
 #[test]
+fn private_project_discovery_over_stdio() {
+    let game = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let src = game.path().join("src");
+    std::fs::create_dir(&src).unwrap();
+    std::fs::write(
+        game.path().join("default.project.json"),
+        r#"{"name":"Harbor","tree":{"$className":"DataModel","ServerScriptService":{"$path":"src"}}}"#,
+    )
+    .unwrap();
+    let source = src.join("FreightLedger.luau");
+    let original = "local M = {}\nfunction M.freightDue() return 7 end\nreturn M\n";
+    std::fs::write(&source, original).unwrap();
+    run_server(game.path(), home.path(), false, |call| {
+        let report = content(
+            call,
+            "onboard",
+            json!({"action":"preview","path":"src","limit":1,"offset":0,"budget":600}),
+        );
+        assert!(report.to_string().len() <= 1800);
+        assert_eq!(
+            report["items"][0]["path"], "src/FreightLedger.luau",
+            "{report}"
+        );
+        assert_eq!(report["scope"], "private");
+        for args in [
+            json!({"action":"preview","path":"../outside"}),
+            json!({"action":"status","budget":127}),
+            json!({"action":"apply","limit":0}),
+        ] {
+            let failure = call("onboard", args);
+            assert_eq!(failure["isError"], true, "{failure}");
+            assert_eq!(failure["structuredContent"]["code"], "request_failed");
+        }
+        let request = json!({"query":"FreightLedger", "path":"src/FreightLedger.luau"});
+        let brief = content(call, "brief", request);
+        assert_eq!(
+            brief["onboard"]["items"][0]["path"], "src/FreightLedger.luau",
+            "{brief}"
+        );
+        assert_eq!(
+            brief["estimated_tokens"],
+            brief.to_string().len().div_ceil(3)
+        );
+        assert!(!game.path().join(".braindead").exists());
+    });
+    with_server(game.path(), home.path(), true, |call| {
+        for action in ["apply", "status", "refresh"] {
+            let page = content(call, "onboard", json!({"action":action,"budget":600}));
+            assert_eq!(page["action"], action, "{page}");
+            assert_eq!(page["scope"], "private");
+            assert!(page.to_string().len() <= 1800);
+        }
+        for budget in [128, 400, 900] {
+            let result = content(
+                call,
+                "brief",
+                json!({"query":"FreightLedger","budget":budget}),
+            );
+            assert!(result.to_string().len() <= budget * 3);
+            assert_eq!(
+                result["estimated_tokens"],
+                result.to_string().len().div_ceil(3)
+            );
+            let path = "src/FreightLedger.luau";
+            assert!(result.to_string().matches(path).count() <= 1, "{result}");
+        }
+        let global = content(
+            call,
+            "brief",
+            json!({"query":"FreightLedger","scope":"global"}),
+        );
+        assert!(global.get("onboard").is_none());
+        let full = content(
+            call,
+            "brief",
+            json!({"query":"FreightLedger","detail":"full"}),
+        );
+        assert_ne!(full["mode"], "memory");
+        let invalid = call("brief", json!({"query":"FreightLedger","detail":"unknown"}));
+        assert_eq!(invalid["isError"], true, "{invalid}");
+    });
+    assert_eq!(std::fs::read_to_string(source).unwrap(), original);
+}
+
+#[test]
 fn selected_vault_folder_over_stdio() {
     let game = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -294,6 +380,7 @@ fn run_server(game: &Path, home: &Path, modern: bool, test: impl FnOnce(&mut Cal
     let tools = list["tools"].as_array().unwrap();
     let expected = [
         "obsidian",
+        "onboard",
         "asset",
         "style",
         "context",
@@ -344,6 +431,10 @@ fn run_server(game: &Path, home: &Path, modern: bool, test: impl FnOnce(&mut Cal
     assert_eq!(
         fields("brief")["scope"]["enum"],
         json!(["project", "private", "global", null])
+    );
+    assert_eq!(
+        fields("onboard")["action"]["enum"],
+        json!(["preview", "apply", "refresh", "status"])
     );
     assert_eq!(
         fields("save")["kind"]["enum"],

@@ -30,7 +30,14 @@
 //! - A numeric require (`require(1234)`) loads a package from outside the
 //!   project and is `unresolved`.
 //! - Output is sorted and free of duplicates, so equal input gives equal output.
+//!
+//! Scale: lookups go through hash maps keyed by instance path, last segment
+//! and last two segments, so a name shared by thousands of modules is not
+//! rescanned for every require. Heuristic lookups that do not depend on the
+//! requiring file are memoised for the duration of one `resolve` call only.
 
+use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -106,12 +113,13 @@ pub fn resolve(files: &[Source]) -> Vec<Edge> {
     let mut edges = Vec::new();
     for (i, file) in files.iter().enumerate() {
         for req in &file.facts.requires {
+            let name = req.expr.trim();
             for (target, confidence) in resolve_require(&index, i, req) {
                 edges.push(Edge {
                     from: file.path.clone(),
                     to: target.map(|t| files[t].path.clone()),
                     kind: KIND_REQUIRE.to_string(),
-                    name: req.expr.trim().to_string(),
+                    name: name.to_string(),
                     line: req.line,
                     confidence: confidence.to_string(),
                 });
@@ -119,7 +127,9 @@ pub fn resolve(files: &[Source]) -> Vec<Edge> {
         }
     }
     resolve_remotes(files, &index, &mut edges);
-    edges.sort_by(|a, b| {
+    // Every field takes part in the order, so equal elements are identical and
+    // an unstable sort is still deterministic.
+    edges.sort_unstable_by(|a, b| {
         (&a.from, &a.kind, a.line, &a.name, &a.to, &a.confidence).cmp(&(
             &b.from,
             &b.kind,
@@ -140,11 +150,23 @@ pub fn resolve(files: &[Source]) -> Vec<Edge> {
 /// smallest depth; among paths of equal depth the strongest one wins. The
 /// changed file itself is not listed. `max_depth` 0 returns nothing.
 pub fn impact(edges: &[Edge], path: &str, max_depth: usize) -> Vec<Impact> {
-    let mut adjacency: HashMap<String, Vec<(String, &Edge)>> = HashMap::new();
+    if max_depth == 0 {
+        return Vec::new();
+    }
+    impact_index(edges)(path, max_depth)
+}
+
+type ReverseEdges<'a> = HashMap<Cow<'a, str>, Vec<(Cow<'a, str>, &'a Edge)>>;
+
+/// Build one reverse index for a batch of independent impact queries.
+/// Only the adjacency is shared. Each walk starts with fresh depth and confidence.
+pub(crate) fn impact_index(edges: &[Edge]) -> impl Fn(&str, usize) -> Vec<Impact> + '_ {
+    // Paths borrow from the edges unless they need normalising.
+    let mut adjacency = ReverseEdges::new();
     for edge in edges {
         let Some(to) = &edge.to else { continue };
-        let from = normalize(&edge.from);
-        let to = normalize(to);
+        let from = normalized(&edge.from);
+        let to = normalized(to);
         if from == to {
             continue;
         }
@@ -156,16 +178,19 @@ pub fn impact(edges: &[Edge], path: &str, max_depth: usize) -> Vec<Impact> {
         }
         adjacency.entry(to).or_default().push((from, edge));
     }
+    move |path, max_depth| walk_impact(&adjacency, path, max_depth)
+}
 
+fn walk_impact(adjacency: &ReverseEdges<'_>, path: &str, max_depth: usize) -> Vec<Impact> {
     let start = normalize(path);
-    let mut visited: HashSet<String> = HashSet::new();
-    visited.insert(start.clone());
-    let mut frontier: Vec<(String, &'static str)> = vec![(start, RESOLVED)];
+    let mut visited: HashSet<Cow<str>> = HashSet::new();
+    visited.insert(Cow::Owned(start.clone()));
+    let mut frontier: Vec<(Cow<str>, &'static str)> = vec![(Cow::Owned(start), RESOLVED)];
     let mut out = Vec::new();
 
     for depth in 1..=max_depth {
         // BTreeMap keeps the level sorted by path.
-        let mut next: BTreeMap<String, (&'static str, String)> = BTreeMap::new();
+        let mut next: BTreeMap<Cow<str>, (&'static str, String)> = BTreeMap::new();
         for (node, node_confidence) in &frontier {
             let Some(neighbours) = adjacency.get(node) else {
                 continue;
@@ -175,10 +200,18 @@ pub fn impact(edges: &[Edge], path: &str, max_depth: usize) -> Vec<Impact> {
                     continue;
                 }
                 let confidence = weakest(node_confidence, &edge.confidence);
+                let rank = confidence_rank(confidence);
+                // A strictly stronger path already found makes the label moot.
+                if next
+                    .get(neighbour)
+                    .is_some_and(|(c, _)| confidence_rank(c) < rank)
+                {
+                    continue;
+                }
                 let via = format!("{node} [{}: {}]", edge.kind, edge.name);
                 let better = match next.get(neighbour) {
                     None => true,
-                    Some((c, v)) => (confidence_rank(confidence), &via) < (confidence_rank(c), v),
+                    Some((c, v)) => (rank, &via) < (confidence_rank(c), v),
                 };
                 if better {
                     next.insert(neighbour.clone(), (confidence, via));
@@ -192,7 +225,7 @@ pub fn impact(edges: &[Edge], path: &str, max_depth: usize) -> Vec<Impact> {
         for (node, (confidence, via)) in next {
             visited.insert(node.clone());
             out.push(Impact {
-                path: node.clone(),
+                path: node.to_string(),
                 depth,
                 via,
                 confidence: confidence.to_string(),
@@ -207,7 +240,7 @@ pub fn impact(edges: &[Edge], path: &str, max_depth: usize) -> Vec<Impact> {
 // File index
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Side {
     Server,
     Client,
@@ -237,17 +270,43 @@ struct Node {
 struct Index {
     nodes: Vec<Node>,
     by_segs: HashMap<Vec<String>, Vec<usize>>,
+    /// Lowercase last segment -> nodes, in path order.
     by_name: HashMap<String, Vec<usize>>,
+    /// Lowercase last two segments (see `pair_key`) -> nodes, in path order.
+    /// Narrows a suffix lookup when one name is shared by many modules.
+    by_pair: HashMap<String, Vec<usize>>,
     by_path: HashMap<String, usize>,
+    /// Results of heuristic lookups that do not depend on the requiring file.
+    /// It lives in this `Index`, which is built for one `resolve` call from
+    /// immutable input, so it never outlives the data it was computed from.
+    memo: RefCell<HashMap<Query, Vec<Target>>>,
+}
+
+/// File segments never contain `/`, so equal keys mean equal pairs for nodes.
+/// A query segment with `/` can only widen its pool, and every pool member is
+/// still compared segment by segment.
+fn pair_key(parent: &str, name: &str) -> String {
+    let mut key = String::with_capacity(parent.len() + 1 + name.len());
+    key.push_str(parent);
+    key.push('/');
+    key.push_str(name);
+    key
 }
 
 fn normalize(path: &str) -> String {
-    let p = path.replace('\\', "/");
-    let mut p = p.as_str();
+    normalized(path).into_owned()
+}
+
+/// `normalize` without an allocation when the path is already normal.
+fn normalized(path: &str) -> Cow<'_, str> {
+    if path.contains('\\') {
+        return Cow::Owned(normalized(&path.replace('\\', "/")).into_owned());
+    }
+    let mut p = path;
     while let Some(rest) = p.strip_prefix("./") {
         p = rest;
     }
-    p.trim_start_matches('/').to_string()
+    Cow::Borrowed(p.trim_start_matches('/'))
 }
 
 fn strip_luau_ext(name: &str) -> Option<&str> {
@@ -288,6 +347,7 @@ impl Index {
         let mut nodes = Vec::with_capacity(files.len());
         let mut by_segs: HashMap<Vec<String>, Vec<usize>> = HashMap::new();
         let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_pair: HashMap<String, Vec<usize>> = HashMap::new();
         let mut by_path = HashMap::new();
         for (i, file) in files.iter().enumerate() {
             let (segs, module, init) = instance_of(&file.path);
@@ -295,6 +355,9 @@ impl Index {
             by_segs.entry(segs.clone()).or_default().push(i);
             if let Some(last) = lower.last() {
                 by_name.entry(last.clone()).or_default().push(i);
+            }
+            if let [.., parent, name] = lower.as_slice() {
+                by_pair.entry(pair_key(parent, name)).or_default().push(i);
             }
             // Stems can denote both extensions and a directory's init module.
             // Only a full filename uniquely identifies a project file.
@@ -311,12 +374,35 @@ impl Index {
         let order = |v: &mut Vec<usize>| v.sort_by(|a, b| files[*a].path.cmp(&files[*b].path));
         by_segs.values_mut().for_each(order);
         by_name.values_mut().for_each(order);
+        by_pair.values_mut().for_each(order);
         Index {
             nodes,
             by_segs,
             by_name,
+            by_pair,
             by_path,
+            memo: RefCell::default(),
         }
+    }
+
+    /// Runs `query` for the requiring file `from`. A file never counts as its
+    /// own candidate, so the result is shared between requiring files only
+    /// when `from` cannot be in any pool the query reads.
+    fn lookup(&self, from: usize, query: Query) -> Vec<Target> {
+        debug_assert_eq!(query.requirer, self.nodes[from].side);
+        let shared = self.nodes[from]
+            .lower
+            .last()
+            .is_none_or(|own| query.pool_names().all(|n| n.to_lowercase() != *own));
+        if !shared {
+            return query.run(self, from);
+        }
+        if let Some(hit) = self.memo.borrow().get(&query) {
+            return hit.clone();
+        }
+        let result = query.run(self, from);
+        self.memo.borrow_mut().insert(query, result.clone());
+        result
     }
 
     fn exact(&self, segs: &[String]) -> &[usize] {
@@ -326,13 +412,16 @@ impl Index {
     /// Modules whose instance path ends with `suffix` (exact case first, then
     /// case-insensitive), optionally below `prefix`.
     fn suffix(&self, suffix: &[String], prefix: Option<&[String]>, exclude: usize) -> Vec<usize> {
-        let Some(last) = suffix.last() else {
-            return Vec::new();
-        };
-        let Some(pool) = self.by_name.get(&last.to_lowercase()) else {
-            return Vec::new();
-        };
         let lower: Vec<String> = suffix.iter().map(|s| s.to_lowercase()).collect();
+        // Both pools hold every node whose lowercase path ends with `lower`.
+        let pool = match lower.as_slice() {
+            [] => return Vec::new(),
+            [name] => self.by_name.get(name),
+            [.., parent, name] => self.by_pair.get(&pair_key(parent, name)),
+        };
+        let Some(pool) = pool else {
+            return Vec::new();
+        };
         let fits = |n: &Node| {
             n.module
                 && n.segs.len() >= suffix.len()
@@ -805,6 +894,7 @@ fn walk(
         }
     }
 
+    let requirer = index.nodes[from].side;
     if let Some(k) = known {
         let hits = index.exact(&k);
         if !hits.is_empty() {
@@ -812,25 +902,97 @@ fn walk(
         }
         // The exact path does not exist: offer same-named modules elsewhere,
         // but never as a confident match.
-        let mut candidates = index.suffix(&tail, None, from);
-        if candidates.is_empty() && tail.len() > 1 {
-            candidates = index.suffix(&tail[tail.len() - 1..], None, from);
-        }
-        return finish(index, from, candidates, &[], Side::Any, true);
+        let query = Query {
+            missing: true,
+            lead: None,
+            suffix: tail,
+            prefix: None,
+            hints: Vec::new(),
+            service: Side::Any,
+            force_ambiguous: true,
+            requirer,
+        };
+        return index.lookup(from, query);
+    }
+    let query = Query {
+        missing: false,
+        lead,
+        suffix,
+        prefix,
+        hints,
+        service,
+        force_ambiguous,
+        requirer,
+    };
+    index.lookup(from, query)
+}
+
+/// The part of a require lookup that follows the path steps. Apart from
+/// excluding the requiring file itself, its result depends only on these
+/// fields, which makes it safe to share through `Index::memo`.
+#[derive(PartialEq, Eq, Hash)]
+struct Query {
+    /// An exact path below a known start did not exist; `suffix` is the tail
+    /// of names after the last step up.
+    missing: bool,
+    lead: Option<String>,
+    suffix: Vec<String>,
+    prefix: Option<Vec<String>>,
+    hints: Vec<String>,
+    service: Side,
+    force_ambiguous: bool,
+    /// Side of the requiring file.
+    requirer: Side,
+}
+
+impl Query {
+    /// Last names of every suffix this query may look up; each selects a pool.
+    fn pool_names(&self) -> impl Iterator<Item = &str> {
+        self.suffix
+            .last()
+            .into_iter()
+            .chain(self.lead.as_ref())
+            .map(String::as_str)
     }
 
-    if let Some(l) = &lead {
-        let mut with_lead = vec![l.clone()];
-        with_lead.extend(suffix.iter().cloned());
-        if !suffix.is_empty() || !is_container_service(l) {
-            let candidates = index.suffix(&with_lead, prefix.as_deref(), from);
+    fn run(&self, index: &Index, from: usize) -> Vec<Target> {
+        let suffix = &self.suffix;
+        if self.missing {
+            let mut candidates = index.suffix(suffix, None, from);
+            if candidates.is_empty() && suffix.len() > 1 {
+                candidates = index.suffix(&suffix[suffix.len() - 1..], None, from);
+            }
+            return finish(index, from, candidates, &[], Side::Any, true);
+        }
+        let prefix = self.prefix.as_deref();
+        if let Some(l) = &self.lead
+            && (!suffix.is_empty() || !is_container_service(l))
+        {
+            let mut with_lead = Vec::with_capacity(suffix.len() + 1);
+            with_lead.push(l.clone());
+            with_lead.extend(suffix.iter().cloned());
+            let candidates = index.suffix(&with_lead, prefix, from);
             if !candidates.is_empty() {
-                return finish(index, from, candidates, &hints, service, force_ambiguous);
+                return finish(
+                    index,
+                    from,
+                    candidates,
+                    &self.hints,
+                    self.service,
+                    self.force_ambiguous,
+                );
             }
         }
+        let candidates = index.suffix(suffix, prefix, from);
+        finish(
+            index,
+            from,
+            candidates,
+            &self.hints,
+            self.service,
+            self.force_ambiguous,
+        )
     }
-    let candidates = index.suffix(&suffix, prefix.as_deref(), from);
-    finish(index, from, candidates, &hints, service, force_ambiguous)
 }
 
 fn finish(
@@ -1823,6 +1985,12 @@ return require("src/Lib")"#,
         assert!(impact(&edges, "a", 0).is_empty());
         assert_eq!(impact(&edges, "a", 1).len(), 3);
         assert_eq!(impact(&edges, "a", 10), got);
+        let query = impact_index(&edges);
+        assert_eq!(query("a", 10), got);
+        assert_eq!(query("srv", 1), back);
+        assert!(query("a", 0).is_empty());
+        assert!(query("z", 10).is_empty());
+        assert_eq!(query("./a", 10), got);
     }
 
     #[test]
@@ -1861,6 +2029,210 @@ return require("src/Lib")"#,
         assert_eq!(edges.len(), 10000);
         assert_eq!(hits.len(), 4999);
         assert!(started.elapsed().as_secs() < 20);
+    }
+
+    /// Require edges with a fresh index per require, so no memoised lookup
+    /// is ever shared between requiring files.
+    fn unshared_requires(files: &[Source]) -> Vec<Edge> {
+        let mut edges = Vec::new();
+        for (i, file) in files.iter().enumerate() {
+            for req in &file.facts.requires {
+                let index = Index::new(files);
+                for (target, confidence) in resolve_require(&index, i, req) {
+                    edges.push(Edge {
+                        from: file.path.clone(),
+                        to: target.map(|t| files[t].path.clone()),
+                        kind: KIND_REQUIRE.to_string(),
+                        name: req.expr.trim().to_string(),
+                        line: req.line,
+                        confidence: confidence.to_string(),
+                    });
+                }
+            }
+        }
+        edges.sort_by(|a, b| {
+            (&a.from, a.line, &a.name, &a.to, &a.confidence).cmp(&(
+                &b.from,
+                b.line,
+                &b.name,
+                &b.to,
+                &b.confidence,
+            ))
+        });
+        edges.dedup();
+        edges
+    }
+
+    fn requires_only(edges: Vec<Edge>) -> Vec<Edge> {
+        edges
+            .into_iter()
+            .filter(|e| e.kind == KIND_REQUIRE)
+            .collect()
+    }
+
+    #[test]
+    fn shared_lookups_match_per_file_lookups_for_equal_names() {
+        let sides = ["server", "client", "shared"];
+        let exprs = [
+            "game:GetService('ReplicatedStorage').Shared.Config",
+            "game.ServerStorage.Config",
+            "ReplicatedStorage.Config",
+            "require('@pkg/Config')",
+            "script.Parent.Parent.Missing.Config",
+            "script.Parent.Config",
+            "script:FindFirstAncestor('src'):FindFirstChild('Config', true)",
+            "Config",
+            "Util",
+            "Shared.util",
+        ];
+        let mut files = Vec::new();
+        for k in 0..40 {
+            let side = sides[k % 3];
+            let dir = format!("src/{side}/Pkg{k}");
+            // Every requiring file is itself named Config or Util in some cases,
+            // so it is a candidate of its own lookups and must be excluded.
+            let name = ["Config", "Util", "Main"][k % 3];
+            let reqs: Vec<&str> = exprs.iter().copied().skip(k % 4).collect();
+            files.push(src(&format!("{dir}/{name}.luau"), side, &reqs));
+            files.push(src(&format!("{dir}/init.luau"), side, &reqs[..2]));
+        }
+        files.push(src("src/shared/Shared/Config.luau", "shared", &exprs));
+        files.push(src("src/shared/Shared/util.luau", "shared", &[]));
+        files.push(src("src/server/Config.server.luau", "server", &exprs));
+        let expected = unshared_requires(&files);
+        assert_eq!(requires_only(resolve(&files)), expected);
+        // The order in which files fill the shared results must not matter.
+        let mut reversed = files.clone();
+        reversed.reverse();
+        assert_eq!(requires_only(resolve(&reversed)), expected);
+    }
+
+    #[test]
+    fn a_requiring_file_never_receives_itself_from_a_shared_lookup() {
+        for flip in [false, true] {
+            let mut files = vec![
+                src("a/Config.luau", "shared", &["Shared.Config"]),
+                src("b/User.luau", "shared", &["Shared.Config"]),
+                src("c/Shared/Config.luau", "shared", &[]),
+                src("d/Shared/Config.luau", "shared", &[]),
+            ];
+            if flip {
+                files.swap(0, 1);
+            }
+            let edges = resolve(&files);
+            // Only the two exact `Shared/Config` suffixes fit; `a` is no candidate.
+            let both = vec![
+                (Some("c/Shared/Config.luau"), AMBIGUOUS),
+                (Some("d/Shared/Config.luau"), AMBIGUOUS),
+            ];
+            assert_eq!(targets(&edges, "b/User.luau", "Shared.Config"), both);
+            assert_eq!(targets(&edges, "a/Config.luau", "Shared.Config"), both);
+
+            let mut files = vec![
+                src("a/Config.luau", "shared", &["Config"]),
+                src("b/User.luau", "shared", &["Config"]),
+                src("c/Config.luau", "shared", &[]),
+            ];
+            if flip {
+                files.swap(0, 1);
+            }
+            let edges = resolve(&files);
+            assert_eq!(
+                targets(&edges, "a/Config.luau", "Config"),
+                vec![(Some("c/Config.luau"), INFERRED)]
+            );
+            assert_eq!(
+                targets(&edges, "b/User.luau", "Config"),
+                vec![
+                    (Some("a/Config.luau"), AMBIGUOUS),
+                    (Some("c/Config.luau"), AMBIGUOUS)
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn thousands_of_equal_names_resolve_by_parent_and_stay_bounded() {
+        let mut files = Vec::new();
+        for k in 0..3000 {
+            files.push(src(&format!("src/pkg/P{k:04}/Config.luau"), "shared", &[]));
+            files.push(src(
+                &format!("src/pkg/P{k:04}/init.luau"),
+                "shared",
+                &["script.Config", "ReplicatedStorage.Shared.Config", "Config"],
+            ));
+        }
+        files.push(src("src/shared/Shared/Config.luau", "shared", &[]));
+        files.push(src("src/shared/Lower/shared/config.lua", "shared", &[]));
+        let started = std::time::Instant::now();
+        let edges = resolve(&files);
+        assert!(started.elapsed().as_secs() < 20);
+        let init = "src/pkg/P0042/init.luau";
+        assert_eq!(
+            targets(&edges, init, "script.Config"),
+            vec![(Some("src/pkg/P0042/Config.luau"), RESOLVED)]
+        );
+        // The exact-case parent wins over the case-insensitive one.
+        assert_eq!(
+            targets(&edges, init, "ReplicatedStorage.Shared.Config"),
+            vec![(Some("src/shared/Shared/Config.luau"), INFERRED)]
+        );
+        assert_eq!(
+            targets(&edges, init, "Config"),
+            vec![(None, AMBIGUOUS)],
+            "beyond MAX_CANDIDATES there is one edge without a target"
+        );
+        assert_eq!(edges.len(), 3000 * 3);
+        assert_eq!(requires_only(edges.clone()), edges);
+        let mut shuffled = files.clone();
+        shuffled.reverse();
+        assert_eq!(resolve(&shuffled), edges);
+    }
+
+    #[test]
+    fn query_segments_with_slashes_never_match_a_pair_by_accident() {
+        let files = vec![
+            src("x/a/b.luau", "shared", &[]),
+            src("user.luau", "shared", &["Root.x[\"a/b\"]"]),
+        ];
+        let edges = resolve(&files);
+        assert_eq!(
+            targets(&edges, "user.luau", "Root.x[\"a/b\"]"),
+            vec![(None, UNRESOLVED)]
+        );
+    }
+
+    #[test]
+    fn impact_normalises_paths_without_changing_results() {
+        let edge = |from: &str, to: &str| Edge {
+            from: from.to_string(),
+            to: Some(to.to_string()),
+            kind: KIND_REQUIRE.to_string(),
+            name: "x".to_string(),
+            line: 1,
+            confidence: RESOLVED.to_string(),
+        };
+        let edges = vec![
+            edge("./src\\b.luau", "/src/a.luau"),
+            edge("src/c.luau", "./src/b.luau"),
+            edge("src/a.luau", "src\\a.luau"),
+        ];
+        let hits = impact(&edges, ".\\src\\a.luau", 8);
+        let rows: Vec<_> = hits
+            .iter()
+            .map(|h| (h.path.as_str(), h.depth, h.via.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("src/b.luau", 1, "src/a.luau [require: x]"),
+                ("src/c.luau", 2, "src/b.luau [require: x]"),
+            ]
+        );
+        assert!(impact(&edges, "src/a.luau", 0).is_empty());
+        assert_eq!(normalized("a/b").as_ref(), "a/b");
+        assert!(matches!(normalized("./a"), Cow::Borrowed("a")));
+        assert_eq!(normalize("./.\\/x"), "x");
     }
 
     /// (name, class, action, path)

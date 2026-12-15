@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "braindead",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "description": "Remember decisions, fixes and playtests across Roblox development sessions.",
   "executable": {
     "windows": ["braindead.exe", "plugin"],
@@ -11,6 +11,16 @@
   "guide": "AGENTS.md",
   "permissions": [],
   "commands": {
+    "onboard": {
+      "description": "Discover a Roblox project and maintain its private local context.",
+      "arguments": [
+        {"name": "action", "type": "string", "required": true, "description": "preview, apply, refresh or status."},
+        {"name": "path", "type": "string", "description": "Optional project-relative subdirectory."},
+        {"name": "budget", "type": "integer", "description": "Estimated token ceiling, 128 to 16000. Default 900."},
+        {"name": "limit", "type": "integer", "description": "Maximum report items, 1 to 100. Default 12."},
+        {"name": "offset", "type": "integer", "description": "Skip this many report items."}
+      ]
+    },
     "obsidian": {
       "description": "Preview or import Markdown and linked files from a local Obsidian vault.",
       "arguments": [
@@ -63,6 +73,7 @@
       "description": "Get compact task context with Luau APIs, memories and test evidence.",
       "arguments": [
         {"name": "query", "type": "string", "description": "Current task or feature."},
+        {"name": "detail", "type": "string", "description": "Use full to include code and graph retrieval even when memory is sufficient."},
         {"name": "known", "type": "string", "description": "Comma-separated memory IDs already present in context."},
         {"name": "style", "type": "string", "description": "Resolve this design within the same budget."},
         {"name": "area", "type": "string", "description": "Resolve a design for this area."},

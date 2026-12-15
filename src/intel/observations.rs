@@ -176,8 +176,37 @@ struct Sites<'a> {
     files: &'a [Source],
     by_name: HashMap<String, Vec<Site<'a>>>,
     dynamic: Vec<Site<'a>>,
-    edges: Option<Vec<Edge>>,
+    edges: Option<RemoteEdges>,
     cache: HashMap<(String, String, String, String, String), Verdict>,
+}
+
+/// The graph of one `Sites`, built at most once, with its remote edges that
+/// have a target grouped by channel name. Both come from the same immutable
+/// files, so the grouping cannot go stale.
+struct RemoteEdges {
+    edges: Vec<Edge>,
+    by_name: HashMap<String, Vec<usize>>,
+}
+
+impl RemoteEdges {
+    fn new(edges: Vec<Edge>) -> Self {
+        let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, edge) in edges.iter().enumerate() {
+            if edge.kind == graph::KIND_REMOTE && edge.to.is_some() {
+                by_name.entry(edge.name.clone()).or_default().push(i);
+            }
+        }
+        Self { edges, by_name }
+    }
+
+    fn named<'s>(&'s self, name: &str) -> impl Iterator<Item = &'s Edge> + use<'s> {
+        let edges = &self.edges;
+        self.by_name
+            .get(name)
+            .into_iter()
+            .flatten()
+            .map(move |&i| &edges[i])
+    }
 }
 
 impl<'a> Sites<'a> {
@@ -231,15 +260,14 @@ impl<'a> Sites<'a> {
 
     /// Files on the other end of the channel, from the remote edges of the graph.
     fn partners(&mut self, file: usize, names: &BTreeSet<&str>, sends: bool) -> Vec<Value> {
-        let edges = self
+        let (root, files) = (self.root, self.files);
+        let edges: &RemoteEdges = self
             .edges
-            .get_or_insert_with(|| super::mapping::resolve(self.root, self.files));
-        let me = self.files[file].path.as_str();
+            .get_or_insert_with(|| RemoteEdges::new(super::mapping::resolve(root, files)));
+        let me = files[file].path.as_str();
         let mut best: BTreeMap<&str, &str> = BTreeMap::new();
-        for edge in edges.iter() {
-            if edge.kind != graph::KIND_REMOTE || !names.contains(edge.name.as_str()) {
-                continue;
-            }
+        // The best confidence per partner does not depend on the visiting order.
+        for edge in names.iter().flat_map(|name| edges.named(name)) {
             let other = match (sends, edge.to.as_deref()) {
                 (true, Some(to)) if edge.from == me => to,
                 (false, Some(to)) if to == me => edge.from.as_str(),
@@ -1268,5 +1296,106 @@ Remotes.Grant.OnServerEvent:Connect(function(player) end)
         );
         assert!(class_fits("UnreliableRemoteEvent", "RemoteEvent"));
         assert!(!class_fits("RemoteFunction", "RemoteEvent"));
+    }
+
+    /// The former partner search: one pass over every edge of the graph.
+    fn scanned_partners(
+        edges: &[Edge],
+        me: &str,
+        names: &BTreeSet<&str>,
+        sends: bool,
+    ) -> Vec<Value> {
+        let mut best: BTreeMap<&str, &str> = BTreeMap::new();
+        for edge in edges {
+            if edge.kind != graph::KIND_REMOTE || !names.contains(edge.name.as_str()) {
+                continue;
+            }
+            let other = match (sends, edge.to.as_deref()) {
+                (true, Some(to)) if edge.from == me => to,
+                (false, Some(to)) if to == me => edge.from.as_str(),
+                _ => continue,
+            };
+            let slot = best.entry(other).or_insert(edge.confidence.as_str());
+            if graph::confidence_rank(&edge.confidence) < graph::confidence_rank(slot) {
+                *slot = edge.confidence.as_str();
+            }
+        }
+        let mut list: Vec<_> = best.into_iter().collect();
+        list.sort_by_key(|(path, confidence)| (graph::confidence_rank(confidence), *path));
+        list.into_iter()
+            .take(MAX_PARTNERS)
+            .map(|(path, confidence)| json!({"path":path,"confidence":confidence}))
+            .collect()
+    }
+
+    #[test]
+    fn partners_by_channel_name_equal_a_full_edge_scan() {
+        use super::super::luau::Facts;
+        let dir = tempfile::tempdir().unwrap();
+        let remote = |name: &str, action: &str| Remote {
+            name: name.into(),
+            class: "RemoteEvent".into(),
+            action: action.into(),
+            line: 1,
+            dynamic: false,
+            path: None,
+        };
+        let source = |path: String, side: &str, remotes: Vec<Remote>| Source {
+            path,
+            hash: String::new(),
+            side: side.into(),
+            facts: Facts {
+                remotes,
+                ..Facts::default()
+            },
+        };
+        let mut files = Vec::new();
+        for k in 0..5 {
+            files.push(source(
+                format!("src/client/C{k}.client.luau"),
+                "client",
+                vec![remote("Buy", "FireServer"), remote(" Ping ", "FireServer")],
+            ));
+        }
+        for k in 0..2 {
+            files.push(source(
+                format!("src/server/S{k}.server.luau"),
+                "server",
+                vec![
+                    remote("Buy", "OnServerEvent"),
+                    remote("Ping", "OnServerEvent"),
+                ],
+            ));
+        }
+        files.push(source(
+            "src/shared/Echo.luau".into(),
+            "shared",
+            vec![remote("Buy", "FireAllClients")],
+        ));
+        let edges = super::super::mapping::resolve(dir.path(), &files);
+        let mut sites = Sites::new(dir.path(), &files);
+        let sets: [BTreeSet<&str>; 4] = [
+            ["Buy"].into(),
+            ["Buy", "Ping"].into(),
+            ["Ping"].into(),
+            ["Nope"].into(),
+        ];
+        let mut found = 0;
+        for (file, source) in files.iter().enumerate() {
+            for sends in [true, false] {
+                for names in &sets {
+                    let want = scanned_partners(&edges, &source.path, names, sends);
+                    found += want.len();
+                    assert_eq!(sites.partners(file, names, sends), want, "{file} {sends}");
+                }
+            }
+        }
+        assert!(found > 0, "the fixture produced no remote edges");
+        // Receivers list at most MAX_PARTNERS senders, strongest first.
+        let receiver = files.iter().position(|f| f.path.contains("S0")).unwrap();
+        assert_eq!(
+            sites.partners(receiver, &sets[0], false).len(),
+            MAX_PARTNERS
+        );
     }
 }

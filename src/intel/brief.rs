@@ -146,6 +146,7 @@ struct Query {
     exact: String,
     words: Vec<Word>,
     has_identifier: bool,
+    has_concept: bool,
     question: bool,
 }
 
@@ -223,6 +224,7 @@ impl Query {
                             | "which"
                     )
                 }),
+            has_concept: terms.iter().any(|term| term.starts_with('@')),
             terms,
             exact,
             has_identifier: words.iter().any(|w| w.identifier),
@@ -365,11 +367,42 @@ impl Query {
     }
 
     fn score(&self, text: &str) -> usize {
+        self.score_field(text, false)
+    }
+
+    fn score_field(&self, text: &str, folder_only: bool) -> usize {
         if self.exact.is_empty() {
             return 0;
         }
-        let exact = usize::from(text.to_lowercase() == self.exact) * 30;
+        let lower = text.to_lowercase();
+        let exact = usize::from(lower == self.exact) * 30;
+        // Literal word/identifier signals are always substrings of an
+        // ASCII candidate. Concept matches must still run full expansion.
+        if exact == 0
+            && !self.has_concept
+            && text.is_ascii()
+            && !self.terms.iter().any(|term| lower.contains(term))
+        {
+            return 0;
+        }
         let fields = recall::signals(text);
+        if folder_only && !self.exact.contains(['/', '\\']) {
+            // A district or subsystem name alone would surface every file
+            // below it, even for an unrelated task. Count typed terms, not
+            // separate fragments of one identifier or its aliases.
+            let terms = self.words.iter().filter(|w| !generic(&w.key));
+            if terms.clone().nth(1).is_some()
+                && !terms
+                    .clone()
+                    .any(|w| w.distinctive_id() && fields.contains(&w.key))
+                && terms
+                    .filter(|w| !w.signals.is_disjoint(&fields))
+                    .nth(1)
+                    .is_none()
+            {
+                return 0;
+            }
+        }
         let matched = self.terms.intersection(&fields);
         if exact == 0
             && self.words.len() > 1
@@ -449,13 +482,68 @@ fn remote_score(q: &Query, r: &super::luau::Remote) -> usize {
     q.score(&r.name) + q.score(&r.action) + q.score(&r.class)
 }
 
-fn relevance(file: &Source, q: &Query) -> usize {
-    let symbols = file.facts.symbols.iter().map(|s| q.score(&s.name));
-    let remotes = file.facts.remotes.iter().map(|r| remote_score(q, r));
-    let imports = file.facts.requires.iter().map(|r| q.score(&r.expr));
-    3 * q.score(&file.path)
-        + 4 * symbols.chain(remotes).max().unwrap_or_default()
-        + imports.max().unwrap_or_default()
+fn relevance<'a>(
+    file: &'a Source,
+    q: &Query,
+    scores: &mut HashMap<&'a str, usize>,
+    rule_answers_task: bool,
+) -> usize {
+    // Modules often repeat the same declarations, remote APIs and imports.
+    // Keep a bounded, per-query cache of borrowed names, never file paths.
+    let mut score = |name: &'a str| {
+        if let Some(&v) = scores.get(name) {
+            return v;
+        }
+        let value = q.score(name);
+        if scores.len() < 16_384 {
+            scores.insert(name, value);
+        }
+        value
+    };
+    let symbols = file.facts.symbols.iter().map(|s| score(&s.name)).max();
+    let remotes = file
+        .facts
+        .remotes
+        .iter()
+        .map(|r| score(&r.name) + score(&r.action) + score(&r.class))
+        .max();
+    let imports = file.facts.requires.iter().map(|r| score(&r.expr)).max();
+    let code = 4 * symbols.max(remotes).unwrap_or_default() + imports.unwrap_or_default();
+    if q.words.len() > 1
+        && let Some((dir, leaf)) = file.path.rsplit_once('/')
+    {
+        let leaf_match = score(leaf);
+        if code == 0 && leaf_match == 0 {
+            if rule_answers_task && !is_test(&file.path) && file.facts.diagnostics.is_empty() {
+                return 0;
+            }
+            return 3 * q.score_field(&file.path, true);
+        }
+        // A folder name repeated in a module prefix and its method owner
+        // still represents a single clue. Keep whole names and independent
+        // member, import and remote evidence.
+        let stem = leaf.split('.').next().unwrap_or(leaf);
+        if leaf_match > 0
+            && remotes.unwrap_or_default() == 0
+            && imports.unwrap_or_default() == 0
+            && !q.mentions(stem)
+            && dir.split('/').any(|part| {
+                q.words.iter().any(|w| {
+                    !generic(&w.key)
+                        && part.eq_ignore_ascii_case(&w.key)
+                        && stem.to_lowercase().contains(&w.key)
+                })
+            })
+            && q.score_field(&file.path, true) == 0
+            && !file.facts.symbols.iter().any(|s| {
+                let member = s.name.rsplit(['.', ':']).next().unwrap_or(&s.name);
+                s.kind != "module" && member != stem && score(member) > 0
+            })
+        {
+            return 0;
+        }
+    }
+    3 * q.score(&file.path) + code
 }
 
 fn public(kind: &str) -> bool {
@@ -658,14 +746,17 @@ fn rank(note: &Value) -> i64 {
 }
 
 /// Returns a full row, a compact row and whether the text was cut.
-fn memory_row(note: &Value, bytes: usize) -> (Value, Value, bool) {
+fn memory_row(note: &Value, bytes: usize, query: &str) -> (Value, Value, bool) {
     let text = note["text"].as_str().unwrap_or_default();
     let (body, cut) = core(text, bytes);
     let cut = cut || note["truncated"] == true;
     let mut row = json!({"id":note["id"],"scope":note["scope"],"kind":note["kind"],"text":body});
     let title = note["title"].as_str().unwrap_or_default().trim();
     let shown = format!("{} {}", body, note["path"].as_str().unwrap_or_default());
-    if !title.is_empty() && !recall::signals(title).is_subset(&recall::signals(&shown)) {
+    if !title.is_empty()
+        && !title.eq_ignore_ascii_case(query)
+        && !recall::signals(title).is_subset(&recall::signals(&shown))
+    {
         row["title"] = json!(clip(title, 80));
     }
     if let Some(path) = note["path"].as_str() {
@@ -684,6 +775,111 @@ fn memory_row(note: &Value, bytes: usize) -> (Value, Value, bool) {
         short["truncated"] = json!(true);
     }
     (row, short, cut)
+}
+
+// Only narrow the default indexed answer when one verified local rule
+// covers the whole request. An explicit search can still inspect every hit.
+fn narrow_advice(query: &Query, notes: &mut Vec<&Value>, edges: &[Edge]) -> bool {
+    if notes.len() < 2
+        || query.has_identifier
+        || needs_index(query)
+        || query.exact.contains([',', ';', '&', '+'])
+        || query
+            .exact
+            .split_whitespace()
+            .any(|w| matches!(w, "and" | "or" | "plus" | "both" | "und" | "oder" | "sowie"))
+    {
+        return false;
+    }
+    let words: Vec<_> = query.words.iter().filter(|w| !generic(&w.key)).collect();
+    if words.len() < 3 {
+        return false;
+    }
+    let best = notes.iter().copied().max_by_key(|n| rank(n)).unwrap();
+    let Some(path) = best["path"].as_str() else {
+        return false;
+    };
+    if best["scope"] == "global"
+        || !matches!(best["kind"].as_str(), Some("rule" | "fix" | "decision"))
+        || best["source_status"] != "unchanged"
+        || best["truncated"] == true
+        || best["unhelpful"].as_u64().unwrap_or(0) > best["helpful"].as_u64().unwrap_or(0)
+    {
+        return false;
+    }
+    let heading = |note: &Value| {
+        let mut fields = recall::signals(note["title"].as_str().unwrap_or_default());
+        fields.extend(recall::signals(note["path"].as_str().unwrap_or_default()));
+        for tag in note["tags"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            fields.extend(recall::signals(tag));
+        }
+        fields
+    };
+    let literal = |fields: &BTreeSet<String>, key: &str| {
+        fields.contains(key)
+            || key.len() >= 4
+                && (fields.contains(&format!("{key}s"))
+                    || key
+                        .strip_suffix('s')
+                        .is_some_and(|s| s.len() >= 4 && fields.contains(s)))
+    };
+    let mut support = heading(best);
+    if words
+        .iter()
+        .filter(|w| literal(&support, &w.key))
+        .nth(1)
+        .is_none()
+    {
+        return false;
+    }
+    support.extend(recall::signals(best["text"].as_str().unwrap_or_default()));
+    if !words.iter().all(|w| literal(&support, &w.key)) {
+        return false;
+    }
+    // A competing complete answer, even through an alias, is ambiguous.
+    // Never use the first match as proof that another one is wrong.
+    for other in notes.iter().copied().filter(|n| n["id"] != best["id"]) {
+        let mut fields = heading(other);
+        fields.extend(recall::signals(other["text"].as_str().unwrap_or_default()));
+        if words
+            .iter()
+            .all(|w| literal(&fields, &w.key) || !w.signals.is_disjoint(&fields))
+        {
+            return false;
+        }
+    }
+    let related: HashSet<_> = edges
+        .iter()
+        .filter_map(|edge| {
+            let to = edge.to.as_deref()?;
+            if edge.from == path {
+                Some(to)
+            } else {
+                (to == path).then_some(edge.from.as_str())
+            }
+        })
+        .collect();
+    notes.retain(|n| {
+        rank(n) >= rank(best)
+            || n["scope"] != best["scope"]
+            || n["kind"] != best["kind"]
+            || n["source_status"] != "unchanged"
+            || n["truncated"] == true
+            || n["helpful"].as_u64().unwrap_or(0) > 0
+            || n["links"].as_array().is_some_and(|links| !links.is_empty())
+            || best["links"]
+                .as_array()
+                .is_some_and(|links| links.contains(&n["id"]))
+            || n["path"]
+                .as_str()
+                .is_none_or(|p| p == path || related.contains(p))
+    });
+    notes.len() == 1
 }
 
 /// When the shortlist is full, a body-only match can crowd out a second
@@ -776,14 +972,236 @@ fn select<'a>(
     (picked, more)
 }
 
+// A file-qualified request or a question about callers needs the full index.
+// Two independent literal heading terms are a minimum for the cheaper path.
+// Do not use aliases, body-only matches or a score alone to infer intent.
+fn needs_index(query: &Query) -> bool {
+    query.words.len() < 2
+        || query.exact.contains(['/', '\\', ':'])
+        || query
+            .exact
+            .split_whitespace()
+            .any(|token| token.trim_end_matches(['.', '?', '!']).contains('.'))
+        || query.words.iter().any(|w| {
+            matches!(
+                w.key.as_str(),
+                "graph"
+                    | "impact"
+                    | "require"
+                    | "requires"
+                    | "dependency"
+                    | "dependencies"
+                    | "caller"
+                    | "callers"
+                    | "imports"
+                    | "references"
+                    | "architecture"
+                    | "test"
+                    | "tests"
+                    | "playtest"
+                    | "runtime"
+                    | "trace"
+                    | "remote"
+                    | "remotes"
+                    | "diagnostic"
+                    | "diagnostics"
+                    | "code"
+                    | "implementation"
+                    | "definition"
+                    | "functions"
+                    | "symbols"
+                    | "aufrufer"
+                    | "abhängigkeiten"
+                    | "abhängig"
+                    | "verweise"
+                    | "laufzeit"
+                    | "implementierung"
+            )
+        })
+}
+
+fn heading_matches<'q>(q: &'q Query, entry: &Entry, path: &str) -> Option<HashSet<&'q str>> {
+    let title = recall::signals(&entry.title);
+    let path_terms = recall::signals(path);
+    let mut matched = HashSet::new();
+    for word in &q.words {
+        let term = word.key.as_str();
+        if !generic(term) && title.contains(term) && !matches!(term, "rule" | "fix" | "repair") {
+            matched.insert(term);
+        }
+    }
+    let minimum = if q.words.len() > 5 { 3 } else { 2 };
+    (matched.len() >= minimum && matched.iter().any(|s| path_terms.contains(*s))).then_some(matched)
+}
+
+/// A small, unambiguous set of local rules can supply a first answer without
+/// reading every script. Check each fingerprint on the exact bytes parsed.
+/// Keep the ordinary recall result for the full brief if any check fails.
+pub(super) fn memory_first(
+    store: &Store,
+    args: &Args,
+    previous: &mut Option<Value>,
+) -> Result<Option<Value>> {
+    ensure!(
+        matches!(args.detail.as_deref(), None | Some("full")),
+        "Use --detail full to request an indexed brief"
+    );
+    if !store.ready()
+        || args.path.is_some()
+        || args.detail.is_some()
+        || args.limit.is_some()
+        || args.rebuild == Some(true)
+        || args.known.is_some()
+        || args.scope.as_deref() == Some("global")
+        || args.style.is_some()
+        || args.area.is_some()
+        || args.component.is_some()
+        || args
+            .kind
+            .as_deref()
+            .is_some_and(|k| !matches!(k, "fix" | "rule" | "decision"))
+    {
+        return Ok(None);
+    }
+    let raw = args.query.as_deref().unwrap_or_default();
+    ensure!(raw.len() <= 1024, "Query too long");
+    let seed = raw.trim();
+    let q = Query::new(seed);
+    if needs_index(&q) {
+        return Ok(None);
+    }
+    // A runtime store may hold failure evidence for this task. Leave
+    // attribution and unreadable-trace warnings to the full implementation.
+    if include_observations(args)
+        && !store
+            .auxiliary("runtime")
+            .is_ok_and(|dir| matches!(dir.try_exists(), Ok(false)))
+    {
+        return Ok(None);
+    }
+    let budget = args.budget.unwrap_or(900);
+    let mut pack = Pack::new(budget)?;
+    let request = recall_args(args, seed, None, true);
+    let mut entries = HashMap::new();
+    let cap = Caps::new(None).memories;
+    let result = recall::recall_with_focus(store, "search", &request, None, |e| {
+        let accepted = q.supported_by(&e.title, e.path.as_deref(), &e.tags, &e.kind, &e.text);
+        if accepted && entries.len() < cap {
+            entries.insert(e.id.clone(), e.clone());
+        }
+        accepted
+    })?;
+    let result = previous.insert(result);
+    let Some(rows) = result["results"].as_array() else {
+        return Ok(None);
+    };
+    if rows.is_empty()
+        || rows.len() > cap
+        || !result["warnings"].as_array().is_some_and(Vec::is_empty)
+    {
+        return Ok(None);
+    }
+    let notes: Vec<_> = rows.iter().collect();
+    let (selected, more) = select(&notes, None, Some(&q), cap);
+    if more || selected.len() != notes.len() {
+        return Ok(None);
+    }
+    let mut targets = Vec::new();
+    let mut headings = Vec::new();
+    let mut parent = None;
+    for note in selected {
+        let Some(entry) = note["id"].as_str().and_then(|id| entries.get(id)) else {
+            return Ok(None);
+        };
+        let Some(path) = entry.path.as_deref() else {
+            return Ok(None);
+        };
+        if !matches!(entry.scope.as_str(), "private" | "project")
+            || !matches!(entry.kind.as_str(), "rule" | "fix" | "decision")
+            || entry.unhelpful > entry.helpful
+            || note["source_status"] != "unchanged"
+            || is_test(path)
+            || entry.text.len() > pack.left
+        {
+            return Ok(None);
+        }
+        let Some(matched) = heading_matches(&q, entry, path) else {
+            return Ok(None);
+        };
+        let group = (path.rsplit_once('/').map(|(dir, _)| dir), &entry.scope);
+        if parent.replace(group).is_some_and(|prior| prior != group)
+            || headings.iter().any(|other: &HashSet<&str>| {
+                other.is_subset(&matched) || matched.is_subset(other) || other.is_disjoint(&matched)
+            })
+        {
+            return Ok(None);
+        }
+        headings.push(matched);
+        targets.push((entry, path));
+    }
+
+    // The usual source, test and graph arrays remain present, but explicitly
+    // signal that this is a first stage. An explicit limit always expands it.
+    pack.body["mode"] = json!("memory");
+    pack.left = (budget * 3).saturating_sub(serde_json::to_vec(&pack.body)?.len() + pack.reserve);
+    pack.partial = true;
+    for (entry, path) in targets {
+        let Ok(source) = super::index::verified_source(&store.root, path) else {
+            return Ok(None);
+        };
+        if !entry.matches_source(&source) {
+            // The file changed between recall and the verified read.
+            *previous = None;
+            return Ok(None);
+        }
+        let facts = super::luau::parse(path, &source);
+        if !facts.diagnostics.is_empty() || !facts.remotes.is_empty() {
+            return Ok(None);
+        }
+        let mut row = json!({
+            "id":entry.id,"kind":entry.kind,"scope":entry.scope,"path":path,
+            "source_status":"unchanged","text":entry.text
+        });
+        let mut covered = q.terms.clone();
+        covered.extend(recall::signals(path));
+        if !recall::signals(&entry.title).is_subset(&covered) {
+            row["title"] = json!(entry.title);
+        }
+        let mut methods = facts.symbols.iter().filter(|s| {
+            if s.kind == "module" || !public(&s.kind) {
+                return false;
+            }
+            let member = s.name.rsplit(['.', ':']).next().unwrap_or(&s.name);
+            q.mentions(member)
+                || recall::signals(member)
+                    .intersection(&q.terms)
+                    .any(|w| !generic(w) && !w.starts_with('@'))
+        });
+        if let Some(method) = methods.next() {
+            if methods.next().is_some() {
+                return Ok(None);
+            }
+            row["symbol"] = json!(method.name);
+            row["line"] = json!(method.line);
+        }
+        if !pack.push("memories", row, None)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(
+        pack.finish(vec!["repeat brief with --detail full".into()])?,
+    ))
+}
+
 pub fn run(
     store: &Store,
     idx: &Index,
     edges: &[Edge],
     args: &Args,
     budget: usize,
+    previous: Option<Value>,
 ) -> Result<Value> {
-    with_observations(store, idx, edges, args, budget, &[])
+    with_observations(store, idx, edges, args, budget, &[], previous)
 }
 
 /// Runtime observations are private playtest evidence, even when supplied
@@ -800,6 +1218,7 @@ pub(super) fn with_observations(
     args: &Args,
     budget: usize,
     observations: &[Observation<'_>],
+    previous: Option<Value>,
 ) -> Result<Value> {
     compose(
         idx,
@@ -808,6 +1227,9 @@ pub(super) fn with_observations(
         budget,
         observations,
         |command, query, relevance| {
+            if let Some(memories) = previous {
+                return Ok(memories);
+            }
             recall::recall_with_focus(store, command, query, query.path.as_deref(), |e| {
                 relevance.is_none_or(|q| {
                     q.supported_by(&e.title, e.path.as_deref(), &e.tags, &e.kind, &e.text)
@@ -815,6 +1237,50 @@ pub(super) fn with_observations(
             })
         },
     )
+}
+
+fn recall_args(args: &Args, seed: &str, path: Option<&str>, focused: bool) -> Args {
+    Args {
+        query: Some(seed.to_owned()),
+        path: path.map(str::to_owned),
+        scope: args.scope.clone(),
+        kind: args.kind.clone(),
+        known: args.known.clone(),
+        limit: Some(
+            args.limit
+                .unwrap_or_default()
+                .max(if focused { 16 } else { 8 }),
+        ),
+        ..Default::default()
+    }
+}
+
+fn validate_options(args: &Args) -> Result<()> {
+    ensure!(
+        matches!(args.detail.as_deref(), None | Some("full")),
+        "Use --detail full to request an indexed brief"
+    );
+    if let Some(limit) = args.limit {
+        ensure!((1..=50).contains(&limit), "Use a limit between 1 and 50");
+    }
+    if let Some(kind) = args.kind.as_deref() {
+        ensure!(crate::store::KINDS.contains(&kind), "Unknown memory kind");
+    }
+    Ok(())
+}
+
+/// A pre-init script or an original file can provide a private hint without
+/// a Luau index. Never substitute arbitrary global notes for that exact file.
+pub(super) fn discovery(args: &Args) -> Result<Value> {
+    validate_options(args)?;
+    ensure!(
+        args.query.as_deref().unwrap_or_default().len() <= 1024,
+        "Query too long"
+    );
+    recall::known_ids(args)?;
+    let mut pack = Pack::new(args.budget.unwrap_or(900))?;
+    pack.partial = true;
+    pack.finish(vec!["onboard --action preview".into()])
 }
 
 fn compose(
@@ -826,12 +1292,7 @@ fn compose(
     retrieve: impl FnOnce(&str, &Args, Option<&Query>) -> Result<Value>,
 ) -> Result<Value> {
     let mut pack = Pack::new(budget)?;
-    if let Some(limit) = args.limit {
-        ensure!((1..=50).contains(&limit), "Use a limit between 1 and 50");
-    }
-    if let Some(kind) = args.kind.as_deref() {
-        ensure!(crate::store::KINDS.contains(&kind), "Unknown memory kind");
-    }
+    validate_options(args)?;
     let caps = Caps::new(args.limit);
     let path = args.path.as_ref().map(|p| p.replace('\\', "/"));
     let path = path.as_deref();
@@ -853,19 +1314,7 @@ fn compose(
     let q = Query::new(seed);
     // A focused task searches: only matching notes, no pinned background.
     let focused = seed.chars().any(char::is_alphanumeric);
-    let recall_args = Args {
-        query: Some(seed.to_owned()),
-        path: path.map(str::to_owned),
-        scope: args.scope.clone(),
-        kind: args.kind.clone(),
-        known: args.known.clone(),
-        limit: Some(
-            args.limit
-                .unwrap_or_default()
-                .max(if focused { 16 } else { 8 }),
-        ),
-        ..Default::default()
-    };
+    let recall_args = recall_args(args, seed, path, focused);
     // A filename seed helps rank related notes. It isn't a question whose
     // individual words all need to be independently supported.
     let note_query = (focused && !query.is_empty()).then_some(&q);
@@ -881,9 +1330,15 @@ fn compose(
         .filter(|m| args.scope.as_deref().is_none_or(|s| m["scope"] == s))
         .filter(|m| args.kind.as_deref().is_none_or(|k| m["kind"] == k))
         .collect();
-    let (playtests, advice): (Vec<&Value>, Vec<&Value>) =
+    let (playtests, mut advice): (Vec<&Value>, Vec<&Value>) =
         notes.iter().copied().partition(|m| m["kind"] == "playtest");
     let focus = focused.then_some(&q);
+    let rule_answers_task = path.is_none()
+        && args.detail.is_none()
+        && args.limit.is_none()
+        && args.known.is_none()
+        && playtests.is_empty()
+        && narrow_advice(&q, &mut advice, edges);
     let (advice, more_advice) = select(&advice, path, focus, caps.memories);
     let (playtests, more_tests) = select(&playtests, path, focus, caps.tests);
     let mut partial = more_advice || more_tests;
@@ -894,13 +1349,14 @@ fn compose(
         .chain(&playtests)
         .filter_map(|m| m["path"].as_str())
         .collect();
+    let mut code_scores = HashMap::new();
     let mut hits: Vec<(usize, &Source)> = idx
         .files
         .iter()
         .filter(|f| Some(f.path.as_str()) != path)
         .filter_map(|f| {
             let score = if focused {
-                let evidence = relevance(f, &q);
+                let evidence = relevance(f, &q, &mut code_scores, rule_answers_task);
                 let linked = anchors.contains(f.path.as_str());
                 // A note already supplies the path. Don't use it to create
                 // an otherwise unrelated file hit with arbitrary declarations.
@@ -920,35 +1376,46 @@ fn compose(
             (score > 0).then_some((score, f))
         })
         .collect();
-    hits.sort_by_key(|(s, f)| (std::cmp::Reverse(*s), !is_test(&f.path), f.path.as_str()));
-    let best = hits.first().map_or(0, |(s, _)| *s);
-    let mut chosen: Vec<(Role, &Source)> = idx
-        .files
+    let best = hits
         .iter()
-        .filter(|f| Some(f.path.as_str()) == path)
+        .map(|(score, _)| *score)
+        .max()
+        .unwrap_or_default();
+    let mut chosen: Vec<(Role, &Source)> = path
+        .and_then(|p| idx.files.iter().find(|f| f.path == p))
         .map(|f| (Role::Target, f))
+        .into_iter()
         .collect();
-    let strong: Vec<_> = hits
-        .iter()
-        .filter(|(s, _)| !focused || *s >= MIN_FILE_SCORE && s * 100 >= best * 35)
-        .collect();
+    hits.retain(|(score, _)| !focused || *score >= MIN_FILE_SCORE && score * 100 >= best * 35);
     let room = caps.files.saturating_sub(chosen.len());
-    partial |= strong.len() > room;
+    let more_files = hits.len() > room;
+    partial |= more_files;
+    // Keep the same deterministic tie-breaking without sorting thousands of
+    // interchangeable modules when only the first two are displayed.
+    let order = |a: &(usize, &Source), b: &(usize, &Source)| {
+        b.0.cmp(&a.0)
+            .then_with(|| is_test(&b.1.path).cmp(&is_test(&a.1.path)))
+            .then_with(|| a.1.path.cmp(&b.1.path))
+    };
+    if more_files {
+        hits.select_nth_unstable_by(room, order);
+        hits.truncate(room);
+    }
+    hits.sort_unstable_by(order);
     let role = if focused { Role::Hit } else { Role::Diagnostic };
-    chosen.extend(strong.iter().take(room).map(|(_, f)| (role, *f)));
+    chosen.extend(hits.into_iter().map(|(_, f)| (role, f)));
 
     // Edges are deduplicated and kept only when they explain the task.
     let target = |p: &str| Some(p) == path;
     let mut seen = HashSet::new();
     let mut links: Vec<&Edge> = Vec::new();
     {
+        let selected: HashSet<_> = chosen.iter().map(|(_, file)| file.path.as_str()).collect();
         let mut candidates: Vec<_> = edges
             .iter()
             .filter_map(|e| {
-                let from = chosen.iter().any(|(_, f)| f.path == e.from);
-                let to =
-                    e.to.as_deref()
-                        .is_some_and(|t| chosen.iter().any(|(_, f)| f.path == t));
+                let from = selected.contains(e.from.as_str());
+                let to = e.to.as_deref().is_some_and(|t| selected.contains(t));
                 if !from && !to {
                     return None;
                 }
@@ -994,16 +1461,31 @@ fn compose(
     }
     partial |= links.len() > caps.graph;
     links.truncate(caps.graph);
-    for e in &links {
-        if chosen.len() >= caps.files {
-            break;
+    if chosen.len() < caps.files && !links.is_empty() {
+        let neighbors = || {
+            links
+                .iter()
+                .flat_map(|edge| std::iter::once(edge.from.as_str()).chain(edge.to.as_deref()))
+        };
+        let mut wanted: HashSet<_> = neighbors().collect();
+        for &(_, file) in &chosen {
+            wanted.remove(file.path.as_str());
         }
-        for p in std::iter::once(e.from.as_str()).chain(e.to.as_deref()) {
-            if chosen.len() < caps.files
-                && !chosen.iter().any(|(_, f)| f.path == p)
-                && let Some(f) = idx.files.iter().find(|f| f.path == p)
-            {
-                chosen.push((Role::Neighbor, f));
+        let mut available = HashMap::new();
+        for file in &idx.files {
+            if wanted.is_empty() {
+                break;
+            }
+            if wanted.remove(file.path.as_str()) {
+                available.insert(file.path.as_str(), file);
+            }
+        }
+        for path in neighbors() {
+            if chosen.len() >= caps.files {
+                break;
+            }
+            if let Some(file) = available.remove(path) {
+                chosen.push((Role::Neighbor, file));
             }
         }
     }
@@ -1072,7 +1554,7 @@ fn compose(
     let mut note_rows = |list: &[&Value], room: usize| {
         let mut out = Vec::new();
         for (i, note) in list.iter().take(room).enumerate() {
-            let (full, short, cut) = memory_row(note, NOTE_BYTES[i.min(2)]);
+            let (full, short, cut) = memory_row(note, NOTE_BYTES[i.min(2)], query);
             if cut && let Some(id) = note["id"].as_str() {
                 partial = true;
                 if hints.len() < 2 {
@@ -1187,7 +1669,7 @@ fn compose(
             .map_or_else(String::new, |k| format!(" --kind {k}"));
         hints.push(format!("search --query {}{scope}{kind}", json!(seed)));
     }
-    if focused && strong.len() > room {
+    if focused && more_files {
         hints.push(format!("code --query {}{scope}", json!(seed)));
     }
     pack.finish(hints)
@@ -1240,6 +1722,51 @@ mod tests {
             .iter()
             .filter_map(|m| m["id"].as_str())
             .collect()
+    }
+
+    #[test]
+    fn narrow_only_dominated_rules_without_extra_evidence() {
+        let query = Query::new("Bamboo garden timers");
+        let main = json!({
+            "id":"a","kind":"rule","scope":"project","score":300,"title":"Bamboo garden timers",
+            "path":"src/Timer.luau","source_status":"unchanged"
+        });
+        let other = json!({
+            "id":"b","kind":"rule","scope":"project","score":220,"title":"Bamboo garden shade",
+            "path":"src/Shade.luau","source_status":"unchanged"
+        });
+        let mut notes = vec![&other, &main];
+        assert!(narrow_advice(&query, &mut notes, &[]));
+        assert_eq!(notes, vec![&main]);
+        for (key, value) in [
+            ("helpful", json!(1)),
+            ("kind", json!("decision")),
+            ("scope", json!("private")),
+            ("score", json!(300)),
+            ("source_status", json!("changed")),
+            ("path", json!("src/Timer.luau")),
+            ("text", json!("These timers need a longer delay.")),
+            ("links", json!(["a"])),
+        ] {
+            let mut second = other.clone();
+            second[key] = value;
+            let mut both = vec![&main, &second];
+            assert!(!narrow_advice(&query, &mut both, &[]), "{key}");
+            assert_eq!(both.len(), 2);
+        }
+        let mut both = vec![&main, &other];
+        let multi = Query::new("Bamboo garden and timers");
+        assert!(!narrow_advice(&multi, &mut both, &[]));
+        let edge = Edge {
+            from: "src/Shade.luau".into(),
+            to: Some("src/Timer.luau".into()),
+            kind: "require".into(),
+            name: "script.Parent.Timer".into(),
+            line: 2,
+            confidence: "exact".into(),
+        };
+        assert!(!narrow_advice(&query, &mut both, &[edge]));
+        assert_eq!(both.len(), 2);
     }
 
     #[test]
@@ -1850,7 +2377,7 @@ mod tests {
                 kind: Some("fix".into()),
                 ..ask(query)
             };
-            let result = run(&store, &idx, &[], &args, 900).unwrap();
+            let result = run(&store, &idx, &[], &args, 900, None).unwrap();
             let notes = result["memories"].as_array().unwrap();
             assert_eq!(notes[0]["id"], target);
             assert_eq!(notes.iter().filter(|n| n["id"] == target).count(), 1);

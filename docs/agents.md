@@ -7,7 +7,13 @@ It creates project storage and installs the [startup instructions](agent-instruc
 in `AGENTS.md` and `CLAUDE.md`. Only recognized, unmodified blocks between
 `<!-- braindead:memory -->` and `<!-- /braindead:memory -->` are replaced.
 Keep team rules outside the markers. Use `init` alone to skip guide changes.
-Only global memory is available before initialization.
+
+Before initialization, `brief` can retrieve global notes and provide
+private, untrusted discovery hints for an unambiguous Roblox game.
+If `onboard.select_root` is true, select the intended game before
+continuing. Use `onboard --action preview` to check what an import would
+cover. Never import an unfamiliar repository automatically. See
+[private onboarding](onboarding.md) for permissions and refresh behavior.
 
 ## Start with one request
 
@@ -27,8 +33,22 @@ and typed arguments to `tools/call`.
 
 The default budget is 900. Values from 128 to 16,000 cap compact JSON at
 three bytes per unit, excluding transport overhead. Token counts are
-estimates. If `partial` is true, follow a relevant `next` hint. Use `context`
+estimates. If `partial` is true, follow a `next` hint only when you need
+more evidence. Use `context`
 for handoffs. Adding `--budget` to `context` requests a brief.
+
+When a clear task matches verified local rules, `brief` can return
+`mode: "memory"` and `partial: true`. The linked files were checked
+directly. Project-wide code, graph and runtime analysis was deferred.
+This applies with or without a previous index. Use the evidence already
+returned if it is sufficient. To check for callers, other matches or
+diagnostics, request [an indexed brief](search.md#choose-how-much-code-to-inspect)
+with the same filters and `--detail full` in the CLI or Renium. For MCP,
+send the following tool parameters.
+
+```json
+{"name":"brief","arguments":{"query":"parcel pricing","budget":900,"detail":"full"}}
+```
 
 For an MCP integration, consume `structuredContent` when available and
 fall back to the text block. Both contain the same JSON. Pass only one
@@ -52,6 +72,7 @@ For MCP, omit `--` from field names. Code queries refresh the local index.
 
 | Need | CLI arguments after `braindead --json` |
 | --- | --- |
+| Include the code and graph search | `brief --query "parcel pricing" --detail full` |
 | Find scripts and neighbours | `architecture --query PurchaseParcel --limit 5` |
 | Focus one file | `architecture --path src/server/Pricing.luau` |
 | Check callers before edits | `impact --path src/server/Pricing.luau --depth 3` |

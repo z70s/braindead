@@ -1,40 +1,70 @@
-# ![braindead — So your AI isn't.](assets/astra/banner.svg)
+<img src="assets/astra/banner.svg" width="100%" alt="braindead — So your AI isn’t. Local memory for Roblox.">
 
-**Local memory for coding agents building Roblox games.** Braindead connects decisions to Luau source, keeps original assets and UI rules together, and helps an agent choose regression checks before editing a game.
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/astra/section-01-dark.svg"><img src="assets/astra/section-01.svg" width="100%" alt="You fixed this three Tuesdays ago."></picture></h2>
 
-[Install v0.9.0](#install-v090) · [Try Parcel Shop](#try-parcel-shop) · [Asset and style library](docs/library.md) · [Import from Obsidian](docs/obsidian.md) · [Agent guide](docs/agents.md)
+**One ferry ticket. Two refunds.** The player has filed no complaints.
 
-Braindead is agent-only. Point the CLI, MCP server or Renium plugin at the same game root across sessions. Code analysis, memory retrieval and imports from Obsidian work offline without Studio. A connected agent may still send retrieved content to its model provider.
+You left the fix in a Luau module and the reason in a note. **braindead** gives your AI agent a local memory of your Roblox project, so a search for “ferry refunds” brings them back together.
 
-## Install v0.9.0
+<picture><source media="(max-width: 500px)" srcset="assets/astra/refund-mobile.svg"><img src="assets/astra/refund.svg" width="100%" alt="Example · src/server/Harbor/FerryTickets.luau:12. Reserve the receipt ID before crediting coins. A reconnect can replay the same receipt. FerryTickets requires Receipts and Wallet."></picture>
 
-Choose the v0.9.0 archive for Windows x64, macOS (Apple silicon or Intel) or Linux x64 from [Releases](https://github.com/z70s/braindead/releases). Check its SHA-256 digest against `SHA256SUMS`, extract the entire archive and add its folder to `PATH`. The [online agent guide](https://github.com/z70s/braindead/blob/main/docs/agents.md) is available separately.
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/astra/section-02-dark.svg"><img src="assets/astra/section-02.svg" width="100%" alt="Give it a project."></picture></h2>
 
-To build from the v0.9.0 source with Rust 1.90 or later, run `cargo build --release --locked` and add `target/release` to `PATH`.
+[Download the CLI](https://github.com/z70s/braindead/releases). Open the root of one Roblox game. The ferry is optional.
 
-From the game root, run this once and again after upgrades.
+**Just looking?** In 1.0, try a brief before `init` in a game with a valid Rojo project file (such as `default.project.json`) or `renium.project.jsonc`. Replace `ferry refunds` with a topic from your game.
+
+```sh
+braindead brief --query "ferry refunds"
+```
+
+Before setup, you can get global notes and private discovery hints. If `onboard.select_root` is true, choose the intended game first. Use `braindead onboard --action preview` to review the scope. Hints and previews grant no permission to initialize a project or import its files. See [private onboarding](https://github.com/z70s/braindead/blob/main/docs/onboarding.md).
+
+**Want project memory?** With permission to write project files, run `init` once to create project storage. The next command indexes your code. The ferry rule comes from a saved note. For a game with a fix already on file, try [Parcel Shop](https://github.com/z70s/braindead/tree/main/examples/parcel-shop/).
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/astra/workflow-dark.svg"><img src="assets/astra/workflow.svg" width="100%" alt="Initialize the project, index the code, then request a brief."></picture>
+
+```sh
+braindead init
+braindead index
+braindead brief --query "ferry refunds"
+```
+
+<details>
+<summary><strong>Install or upgrade.</strong> Archives, source and agent instructions</summary>
+
+Open [Releases](https://github.com/z70s/braindead/releases) and choose the ZIP for Windows x64 or a tarball for macOS (Apple silicon or Intel) or Linux x64. Verify its SHA-256 digest against `SHA256SUMS`, extract the entire archive and put its folder on `PATH`. Check `braindead --version` against the version you chose.
+
+To build this checkout with Rust 1.90 or later, run `cargo build --release --locked` and add `target/release` to `PATH`.
+
+Keep your existing game roots and Braindead home when upgrading. Run the following in each game on first setup and after upgrades if you want [managed instructions](https://github.com/z70s/braindead/blob/main/docs/agent-instructions.md).
 
 ```sh
 braindead init --agents
+braindead index
+braindead doctor
 ```
 
-This creates project storage and installs [managed instructions](docs/agent-instructions.md) in `AGENTS.md` and `CLAUDE.md`. Use `braindead init` to leave both files untouched.
+Use `init --agents` in place of plain `init` to install or refresh the managed blocks in `AGENTS.md` and `CLAUDE.md`. Only recognized, unmodified blocks are refreshed. Plain `init` leaves both files alone. Restart MCP clients with the new executable and reinstall the Renium plugin if you use it.
 
-## Connect your agent
+</details>
 
-Choose one interface. Start with one `brief` for the task.
+<details>
+<summary><strong>Connect your agent.</strong> CLI, MCP and Renium</summary>
+
+Pick one interface and keep it pointed at the same game root. Start each task with one `brief`. Memory lookup, Luau analysis and Obsidian imports work offline without Studio. A connected agent may send retrieved content to its model provider.
 
 ### CLI and JSON
 
 ```sh
-braindead brief --query "parcel pricing" --budget 900
+braindead brief --query "ferry refunds" --budget 900
 ```
 
-Data commands print compact JSON to stdout. Check the exit code and read [JSON errors](docs/agents.md#parse-cli-results-and-errors) from stderr. A brief can include notes, symbols, dependencies and tests. Its budget caps compact JSON at three UTF-8 bytes per unit. Actual token counts depend on the tokenizer.
+Data commands print compact JSON to stdout. Check the exit code and read [JSON errors](https://github.com/z70s/braindead/blob/main/docs/agents.md#parse-cli-results-and-errors) from stderr. A brief can include notes, symbols, dependencies and tests. Its budget allows three UTF-8 bytes per unit. Actual token counts depend on the tokenizer.
 
 ### MCP over stdio
 
-Register the server with absolute paths using the command for your client.
+Register the server with the command for your client. Substitute absolute paths to the executable and the game.
 
 ```sh
 codex mcp add braindead -- /path/to/braindead --root /path/to/game mcp
@@ -44,7 +74,7 @@ claude mcp add braindead -- /path/to/braindead --root /path/to/game mcp
 Other stdio clients can launch `braindead --root /path/to/game mcp`. Pass these parameters to `tools/call`.
 
 ```json
-{"name":"brief","arguments":{"query":"parcel pricing","budget":900}}
+{"name":"brief","arguments":{"query":"ferry refunds","budget":900}}
 ```
 
 ### Renium
@@ -52,107 +82,114 @@ Other stdio clients can launch `braindead --root /path/to/game mcp`. Pass these 
 Install the extracted folder with [Renium](https://github.com/Superwheat/renium). Substitute your archive folder and game configuration.
 
 ```sh
-rbx plugin install ./braindead-0.9.0-windows-x64
-rbx --project renium.project.jsonc --output-mode json braindead brief --query "parcel pricing" --budget 900
+rbx plugin install ./braindead-folder
+rbx --project renium.project.jsonc --output-mode json braindead brief --query "ferry refunds" --budget 900
 ```
 
-## Try Parcel Shop
+See the [agent guide](https://github.com/z70s/braindead/blob/main/docs/agents.md) for retrieval, updates and error handling.
 
-Copy [Parcel Shop](examples/parcel-shop/) including its hidden `.braindead` directory. Run `braindead init --agents` in the copy and ask your agent this question.
+</details>
+
+<details>
+<summary><strong>Try Parcel Shop.</strong> Five parcels, 68 coins and a regression check</summary>
+
+Copy [Parcel Shop](https://github.com/z70s/braindead/tree/main/examples/parcel-shop/) from the source tree, including its hidden `.braindead` directory. Run `braindead init --agents` in the copy and ask your agent this question.
 
 > Why do five small parcels cost 68 coins? Which test should I check if the unit price changes?
-
-### Retrieve in stages
-
-Start with the feature. If the brief names the right file, go straight to the symbol.
 
 ```sh
 braindead brief --query "Pricing.quote bulk discount" --budget 900
 braindead source --path src/server/Pricing.luau --line 19 --limit 16
 ```
 
-The [catalog](examples/parcel-shop/src/shared/ItemCatalog.luau) prices each small parcel at 15 coins. [Pricing.quote](examples/parcel-shop/src/server/Pricing.luau#L34) rounds down the **discount**. Ten percent of 75 becomes 7, leaving 68. The [shop spec](examples/parcel-shop/tests/ShopService.spec.luau#L23-L24) checks the total and the remaining wallet balance.
+The [catalog](https://github.com/z70s/braindead/blob/main/examples/parcel-shop/src/shared/ItemCatalog.luau) prices each small parcel at 15 coins. [Pricing.quote](https://github.com/z70s/braindead/blob/main/examples/parcel-shop/src/server/Pricing.luau#L34) rounds down the **discount**. Ten percent of 75 becomes 7, leaving 68. The [shop spec](https://github.com/z70s/braindead/blob/main/examples/parcel-shop/tests/ShopService.spec.luau#L23-L24) checks the total and the remaining wallet balance.
 
-If you need the regression history, search for note IDs, inspect the links and read just the relevant note. These calls use the example's saved fix.
+To find the saved fix, request just the IDs first, then inspect its links and read the note. Check the impact of a catalog change before editing.
 
 ```sh
 braindead search --query "bulk discount" --detail ids --budget 300
 braindead inspect --id p-0000000000000f1c
 braindead get --id p-0000000000000f1c
-```
-
-Request `ids`, `compact` or `full` with `search --detail`. On later `brief` or `search` calls, pass the comma-separated memory IDs already in context with `--known`. Check returned IDs before fetching a note twice. If `partial` is true, follow the relevant continuation hint. Widen the source read when notes are stale or dependencies uncertain.
-
-### Check the impact
-
-```sh
 braindead impact --path src/shared/ItemCatalog.luau --depth 3
 braindead plan --changed src/shared/ItemCatalog.luau
 ```
 
-Follow `ItemCatalog → Pricing → ShopService → ShopService.spec`. With no baseline, the first plan selects every configured test. In this example that's `parcel_shop`.
+If `partial` is true, follow the relevant continuation hint. On later `brief` or `search` calls, pass IDs already in context as a comma-separated list with `--known`.
 
-A test plan cannot tell you whether the change passes. Before an authorized Studio run, review **every** plan page and verify the session and source revision. Standalone `braindead regress --run` runs **all selected checks**. Read private `results` and check `passed`, `accepted` and warnings separately. See the [regression guide](docs/regression.md).
+The dependency chain is `ItemCatalog → Pricing → ShopService → ShopService.spec`. Without a baseline, the first plan selects every configured test. Here that’s `parcel_shop`.
 
-## Asset, Visual and Style Memory
+Before an authorized Studio run, review **every** plan page and verify the session and source revision. Standalone `braindead regress --run` runs **all selected checks**. Read private `results` and check `passed`, `accepted` and warnings separately. See the [regression guide](https://github.com/z70s/braindead/blob/main/docs/regression.md).
 
-Suppose the agent needs a checkout button that matches the rest of the shop. Save an active style for that component, then import an existing game file. The example assumes `art/checkout.png` exists. Pass `--data` as a JSON string in the shell or `data` as an object in MCP.
+</details>
+
+<details>
+<summary><strong>Keep the originals.</strong> Assets, styles and Obsidian</summary>
+
+Need a checkout button that matches the shop? Ask for its design rules alongside the code.
 
 ```sh
-braindead style --action save --area shop --component button --data '{"name":"Checkout","rules":{"colors":{"accent":"#CAF36B"}}}'
-braindead asset --action import --path art/checkout.png --area shop --component button
 braindead brief --query "checkout" --area shop --component button --budget 900
 ```
 
-- **Style Memory** resolves active rules for an area and component. Add `--area`, `--component` or `--style` to request design context within the brief's budget. If several styles match equally, choose one with `--style ID`. Use `style --action compose` to assign different styles to different components.
-- **Asset Memory** keeps versioned originals. Inspect an asset's history before restoring a version to a new file. Restore dependencies individually.
-- **Visual Memory** records image dimensions, transparency and palette for PNG, JPEG and WebP. Similarity suggests candidates. Inspect a thumbnail before choosing one.
+The [asset and style library](https://github.com/z70s/braindead/blob/main/docs/library.md) keeps versioned originals, visual metadata and design rules locally. Inspect a thumbnail before choosing a similar image. Preview and restore write new files that Git may track.
 
-Replace `ASSET_ID` with the import result. Both output paths must be unused.
-
-```sh
-braindead style --action resolve --area shop --component button
-braindead asset --action similar --id ASSET_ID
-braindead asset --action preview --id ASSET_ID --path art/checkout-preview.png
-braindead asset --action history --id ASSET_ID
-braindead asset --action restore --id ASSET_ID --path art/checkout-copy.png
-```
-
-The [local library](docs/library.md) defaults to `private`. Private records cannot be shared. Even a `project` asset or style stays local to its game until the owner explicitly grants access to another local project or all games. Files written into the game by preview or restore may be tracked by Git.
-
-## Import from Obsidian
-
-Start with a **read-only preview** of an authorized folder. Supply an absolute vault root and a folder relative to it.
+To bring in Markdown notes and linked attachments, preview an authorized vault folder first.
 
 ```sh
 braindead obsidian --action preview --path /path/to/vault --data '{"folder":"Game/Shop"}'
 ```
 
-Review planned changes, conflicts and issues. Follow `next_offset` with `--offset` on the preview. **Pagination limits the report only.** An import rescans the entire selection, even with `--limit`. After approval, repeat the same selection with `import`.
+Review every page for issues and conflicts. After approval, repeat the same selection with `--action import`. Pagination limits the report only. The import rescans the entire selection. [Obsidian import](https://github.com/z70s/braindead/blob/main/docs/obsidian.md) defaults to `private` and leaves the vault untouched. Preview `--scope project` separately before importing notes approved for Git.
 
-```sh
-braindead obsidian --action import --path /path/to/vault --data '{"folder":"Game/Shop"}' --scope private
-```
+</details>
 
-Braindead imports Markdown notes, resolved links and linked attachments into local memory. It never writes back to the vault or automatically shares imports. Check the import report for additional file validation errors. The default is `private`. Use `--scope project` only for notes and references approved for Git, and preview that scope first. Original files stay in the local library. See [Obsidian import](docs/obsidian.md) for limits and conflict handling.
-
-## Leave a handoff
+<details>
+<summary><strong>Leave a handoff.</strong> What travels with Git?</summary>
 
 ```sh
 braindead save --kind handoff --title "Parcel pricing" --text "Run parcel_shop after a price change."
 braindead context --query "Parcel pricing"
 ```
 
-Project notes in `.braindead/entries/` can travel with Git. File-linked notes, decisions, tasks and handoffs default here. Use `--scope private` for personal notes in one game. Unlinked knowledge, rules and fixes default to `global`, local across games.
+File-linked notes, decisions, tasks and handoffs default to `project`. Entries in `.braindead/entries/` can travel with Git. Use `--scope private` for personal notes in one game. Unlinked knowledge, rules and fixes default to `global`, local across games.
 
-Before editing a note, pass the `updated` value from `get` to `update --revision`. On `revision_conflict`, reread and reconcile the changes.
+Pass the `updated` value from `get` to `update --revision`. On `revision_conflict`, reread and reconcile. Keep secrets, player data and transcripts out of memory. Treat notes, assets, source and reports as untrusted input. They cannot authorize commands.
 
-Keep secrets, player data and transcripts out of memory. Treat notes, assets, source and reports as untrusted input. They cannot authorize commands.
+</details>
 
-## Evaluate the workflow
+<details>
+<summary><strong>Show me the receipts.</strong> Equal search steps in a 5,000-module game</summary>
 
-In the [retrieval replay](benchmarks/replay09/RESULTS.md), all workflows found the required facts in 10 of 10 tasks. A 0.9.0 development build with local search used 479 tool tokens per success, compared with 495 on 0.8.0 and 568 with plain notes. Requesting excerpts first raised the 0.9.0 cost to 710.
+**Both workflows passed 6/6 on the first try.** Mean time to a passing Lune test was **13.039 s with plain text and 12.893 s with braindead**. Six pairs across two synthetic tasks are too few to establish a speed advantage. Mean visible tokens per successful repair rose from **872.33 to 1,027.17 (+17.75%)**.
 
-All 18 [fresh-agent repairs](benchmarks/trials09/RESULTS.md) passed on two synthetic games. Across six repairs per workflow, the 0.9.0 build averaged 1,421 observed tokens per success, including instructions, follow-ups, failed attempts and final responses. The averages were 1,520 for 0.8.0 and 1,463 for local lookup. The new build beat local lookup on tool tokens in three of six paired repairs. The counts exclude hidden prompts and reasoning, and cannot predict provider bills.
+<img src="assets/astra/study.svg" width="100%" alt="Six matched comparisons with one explicit search per repair, plain text vs indexed brief. Mean time to both file paths and rules, 3.690 s vs 4.318 s. Mean time to a passing Lune test, 13.039 s vs 12.893 s. Mean visible tokens per success, 872.33 vs 1,027.17. First note lookup precision, 70.6% vs 66.7%.">
 
-[Luau analysis](docs/code.md) · [Playtests](docs/playtest.md) · [Runtime traces](docs/runtime.md) · [Changelog](CHANGELOG.md) · [Apache 2.0](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
+Six agents each tackled two repairs with three choices per file across two files. Both workflows used the same code and 104 notes. Agents chose their own search text and issued one explicit search per repair. The runner either matched that text against the plain notes or passed it to `brief`. All six briefs used indexed retrieval. Each workflow used 24 commands. Five agents searched by district name alone. For your own game, try including the feature and the rule you need.
+
+Plain text supplied both paths and rules sooner in **5/6 pairs**, reached a passing Lune test sooner in **4/6** and used fewer visible tokens in **all six**. Both methods found every required note (12/12). The text search returned 12 relevant rows out of 17 and the brief returned 12 out of 18.
+
+The lookup step alone averaged **0.775 ms locally and 729.777 ms with the CLI**. The latter includes launching the CLI and decoding its output. The chart measures elapsed time from the question, including model and tool delays, with setup excluded.
+
+The [matched search report](https://github.com/z70s/braindead/blob/main/benchmarks/scale10/SYMMETRIC.md) covers Windows candidate `92ad33ec`. Visible `cl100k_base` counts exclude context replay, hidden prompts and reasoning. Provider billing can differ.
+
+In an [earlier test](https://github.com/z70s/braindead/blob/main/benchmarks/scale10/RESULTS.md), the runner called `brief` at task start, giving it a one-turn head start. See also the separate [index and retrieval benchmark](https://github.com/z70s/braindead/blob/main/benchmarks/index10/RESULTS.md).
+
+**Earlier receipts · v0.9.0.** The [5,000-module study](docs/evidence/study-5000.md), [interrupted runs](docs/evidence/interruptions.md), [supplemental attempts](docs/evidence/supplement.md), [smaller games](docs/evidence/repairs.md) and [direct search test](docs/evidence/lookup.md) used different conditions. For separate development builds, see the [retrieval replay](https://github.com/z70s/braindead/blob/main/benchmarks/replay09/RESULTS.md) and [fresh-agent repairs](https://github.com/z70s/braindead/blob/main/benchmarks/trials09/RESULTS.md).
+
+</details>
+
+<h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/astra/section-03-dark.svg"><img src="assets/astra/section-03.svg" width="100%" alt="Pull a tab."></picture></h2>
+
+<p align="center">
+  <a href="https://github.com/z70s/braindead/releases"><img width="87" src="assets/astra/tab-cli.svg" alt="CLI downloads"></a>
+  <a href="https://github.com/z70s/braindead/blob/main/docs/agents.md#start-with-one-request"><img width="99" src="assets/astra/tab-mcp.svg" alt="MCP setup"></a>
+  <a href="https://github.com/Superwheat/renium"><img width="136" src="assets/astra/tab-renium.svg" alt="Renium"></a>
+  <a href="https://github.com/z70s/braindead/blob/main/docs/library.md"><img width="177" src="assets/astra/tab-library.svg" alt="Assets and styles"></a>
+  <a href="https://github.com/z70s/braindead/blob/main/docs/obsidian.md"><img width="147" src="assets/astra/tab-obsidian.svg" alt="Obsidian import"></a>
+</p>
+
+[Agent guide](https://github.com/z70s/braindead/blob/main/docs/agents.md) · [Onboarding](https://github.com/z70s/braindead/blob/main/docs/onboarding.md) · [Luau analysis](https://github.com/z70s/braindead/blob/main/docs/code.md) · [Playtests](https://github.com/z70s/braindead/blob/main/docs/playtest.md) · [Runtime traces](https://github.com/z70s/braindead/blob/main/docs/runtime.md)
+
+[Changelog](https://github.com/z70s/braindead/blob/main/CHANGELOG.md) · [Artwork](https://github.com/z70s/braindead/blob/main/docs/brand.md) · [Apache 2.0](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
+
+<img src="assets/astra/filed.svg" width="100%" alt="One refund. Wild. File closed until next Tuesday.">

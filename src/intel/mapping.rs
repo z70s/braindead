@@ -172,6 +172,33 @@ fn instance<'a>(expr: &'a str, origin: Option<&Instance<'a>>) -> Option<Instance
     Some(names)
 }
 
+/// Index of the file a static require proves through the Rojo tree, if any.
+fn rojo_target(
+    layout: &Layout,
+    files: &[Source],
+    sources: &HashMap<&str, &Source>,
+    edge: &Edge,
+) -> Option<usize> {
+    let origin = layout
+        .by_file
+        .get(edge.from.as_str())
+        .and_then(Option::as_ref);
+    let name = instance(&edge.name, origin)?;
+    let i = (*layout.by_name.get(&name)?)?;
+    let target = &files[i];
+    if target.path == edge.from || !matches!(stem(&target.path), Some((_, true))) {
+        return None;
+    }
+    if matches!(
+        name.first(),
+        Some(&"ServerScriptService" | &"ServerStorage")
+    ) && sources[edge.from.as_str()].side == "client"
+    {
+        return None;
+    }
+    Some(i)
+}
+
 pub fn resolve(root: &Path, files: &[Source]) -> Vec<Edge> {
     let mut edges = graph::resolve(files);
     let Some(config) = project(root) else {
@@ -181,32 +208,29 @@ pub fn resolve(root: &Path, files: &[Source]) -> Vec<Edge> {
         return edges;
     };
     let sources: HashMap<_, _> = files.iter().map(|f| (f.path.as_str(), f)).collect();
-    for edge in &mut edges {
+    // The Rojo target depends only on the requiring file and the expression.
+    // Edges are sorted by file, and the candidates of one ambiguous call are
+    // adjacent, so remembering the previous answer avoids repeating it.
+    let mut previous: Option<(usize, Option<usize>)> = None;
+    for at in 0..edges.len() {
+        let edge = &edges[at];
         if edge.kind != graph::KIND_REQUIRE || edge.confidence == graph::DYNAMIC {
             continue;
         }
-        let origin = layout
-            .by_file
-            .get(edge.from.as_str())
-            .and_then(Option::as_ref);
-        let Some(name) = instance(&edge.name, origin) else {
+        let target = match previous {
+            Some((before, target))
+                if edges[before].from == edge.from && edges[before].name == edge.name =>
+            {
+                target
+            }
+            _ => rojo_target(&layout, files, &sources, edge),
+        };
+        previous = Some((at, target));
+        let Some(i) = target else {
             continue;
         };
-        let Some(Some(i)) = layout.by_name.get(&name) else {
-            continue;
-        };
-        let target = &files[*i];
-        if target.path == edge.from || !matches!(stem(&target.path), Some((_, true))) {
-            continue;
-        }
-        if matches!(
-            name.first(),
-            Some(&"ServerScriptService" | &"ServerStorage")
-        ) && sources[edge.from.as_str()].side == "client"
-        {
-            continue;
-        }
-        edge.to = Some(target.path.clone());
+        let edge = &mut edges[at];
+        edge.to = Some(files[i].path.clone());
         edge.confidence = graph::RESOLVED.to_string();
     }
     // The heuristic resolver may have emitted a group of candidates for one call.
@@ -275,6 +299,65 @@ mod tests {
             assert_eq!(edge.to.as_ref(), Some(&files[i].path), "{edge:?}");
             assert_eq!(edge.confidence, graph::RESOLVED);
         }
+    }
+
+    #[test]
+    fn equal_expressions_in_adjacent_files_are_mapped_per_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("default.project.json"),
+            r#"{"tree":{
+            "Main":{"Server":{"$path":"src/server"},"Tests":{"$path":"specs"}},
+            "Other":{"Server":{"$path":"lib/server"},"Tests":{"$path":"specs2"}}
+        }}"#,
+        )
+        .unwrap();
+        let expr = "script.Parent.Parent.Server.Svc";
+        let files = [
+            source("specs/Run.server.luau", &[expr, expr]),
+            source("specs2/Run.server.luau", &[expr]),
+            source("src/server/Svc.luau", &[]),
+            source("lib/server/Svc.luau", &[]),
+        ];
+        // Without the project file both files see the same two candidates.
+        let fallback = graph::resolve(&files);
+        assert_eq!(fallback.len(), 6, "{fallback:#?}");
+        assert!(fallback.iter().all(|e| e.confidence == graph::AMBIGUOUS));
+        let edges = resolve(dir.path(), &files);
+        let rows: Vec<_> = edges
+            .iter()
+            .map(|e| {
+                (
+                    e.from.as_str(),
+                    e.line,
+                    e.to.as_deref(),
+                    e.confidence.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "specs/Run.server.luau",
+                    1,
+                    Some("src/server/Svc.luau"),
+                    graph::RESOLVED
+                ),
+                (
+                    "specs/Run.server.luau",
+                    2,
+                    Some("src/server/Svc.luau"),
+                    graph::RESOLVED
+                ),
+                (
+                    "specs2/Run.server.luau",
+                    1,
+                    Some("lib/server/Svc.luau"),
+                    graph::RESOLVED
+                ),
+            ]
+        );
     }
 
     #[test]

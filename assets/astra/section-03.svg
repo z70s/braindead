@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="728" height="60" viewBox="0 0 728 60" role="img" aria-labelledby="section-03-title section-03-desc">
+<title id="section-03-title">03 · Pull a tab.</title>
+<desc id="section-03-desc">Pull a tab.</desc>
+
+<g transform="translate(3 5) rotate(-4 41 23)" stroke="#151613" stroke-width="3.5" stroke-linejoin="round">
+<path d="M4 13H10L17 4H58L65 14H78V48H4Z" fill="#FF604F"/>
+<path d="M0 10H8L15 0H57L62 10H73V43H0Z" fill="#D2FA42"/>
+<path d="M9 10L32 10" stroke-width="2.5"/>
+<text x="17" y="36" fill="#151613" stroke="none" font-family="Consolas, Liberation Mono, Courier New, monospace" font-size="30" font-weight="700" >03</text></g>
+<text x="98" y="43" fill="#151613" stroke="none" font-family="Arial, Helvetica, sans-serif" font-size="40" font-weight="900" letter-spacing="-1.4" textLength="191" lengthAdjust="spacingAndGlyphs">Pull a tab.</text><g stroke="#FF604F" stroke-width="4" fill="none" stroke-linecap="round"><path d="M319 33Q351 0 386 27T441 24Q446 10 432 15Q420 20 428 31Q444 51 480 35Q552 4 646 43M629 48L648 43L641 25"/></g>
+</svg>

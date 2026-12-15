@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""Verify an offline Parcel Shop upgrade from Braindead 0.3.0 through 0.6.0.
+"""Verify an offline Parcel Shop upgrade from Braindead 0.3.0 onwards.
 
 Supply a native executable or an extracted package directory for each release.
-Pass --v07 to continue the same game through 0.7.0 (index schema 4),
---v08 after --v07 to continue through 0.8.0 (warm reuse of schema 4) and
---v09 after --v08 to continue through 0.9.0. The 0.9.0 index schema defaults
-to the SCHEMA constant in src/intel/index.rs; override it with --v09-schema.
+0.3.0 through 0.6.0 are required. Each optional later stage continues the same
+game and needs the previous one: --v07 (index schema 4), --v08 (warm reuse of
+schema 4), --v09 (the published 0.9.0, still schema 4) and --v10 for 1.0.0.
+The 1.0.0 index schema defaults to the SCHEMA constant in src/intel/index.rs
+of this checkout; override it with --v10-schema.
+
+From 0.9.0 on, a separate synthetic library game also keeps original files,
+styles and an Obsidian import. 0.9.0 writes them and every later stage must
+read, restore and reimport them without changing the stored originals or
+exposing private records to other games.
 Runs in an isolated temporary directory using only the Python standard library.
 """
 
@@ -15,20 +21,28 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
+import zlib
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "examples" / "parcel-shop"
-# 0.9.0 is filled in from the source tree or --v09-schema before the run.
-SCHEMAS = {"0.3.0": 1, "0.4.0": 2, "0.5.0": 2, "0.6.0": 3, "0.7.0": 4, "0.8.0": 4, "0.9.0": None}
-OPTIONAL = {"0.7.0", "0.8.0", "0.9.0"}
+# 1.0.0 is filled in from the source tree or --v10-schema before the run.
+SCHEMAS = {
+    "0.3.0": 1, "0.4.0": 2, "0.5.0": 2, "0.6.0": 3, "0.7.0": 4, "0.8.0": 4,
+    "0.9.0": 4, "1.0.0": None,
+}
+CANDIDATE = "1.0.0"
+OPTIONAL = {"0.7.0", "0.8.0", "0.9.0", "1.0.0"}
 # Each later optional stage must upgrade a game the previous real release wrote.
-REQUIRES = {"0.8.0": "0.7.0", "0.9.0": "0.8.0"}
-TRACED = {"0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"}
+REQUIRES = {"0.8.0": "0.7.0", "0.9.0": "0.8.0", "1.0.0": "0.9.0"}
+TRACED = {"0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "1.0.0"}
 # Releases whose agent guide block may stay identical to the previous one.
-GUIDE_MAY_STAY = {"0.9.0"}
+GUIDE_MAY_STAY = {"0.9.0", "1.0.0"}
+# Releases with the asset library, styles and Obsidian import. The first seeds them.
+LIBRARY = ("0.9.0", "1.0.0")
 INDEX_SOURCE = ROOT / "src" / "intel" / "index.rs"
 PRICE = "src/server/Pricing.luau"
 CLIENT = "src/client/ShopClient.client.luau"
@@ -36,6 +50,11 @@ START = b"<!-- braindead:memory -->"
 END = b"<!-- /braindead:memory -->"
 HEADER = "# Team · Österreich\r\nKeep our own rules.\r\n".encode()
 FOOTER = b"\r\n## Local review checklist\r\n- Verify the source.\r\n"
+# Fields that a later release must report unchanged for 0.9.0 library records.
+ASSET_FIELDS = ("id", "name", "kind", "scope", "style", "area", "component", "active", "versions")
+VERSION_FIELDS = ("version", "file_name", "format", "sha256", "size", "visual")
+HISTORY_FIELDS = ("version", "active", "file_name", "format", "sha256", "size")
+STYLE_FIELDS = ("id", "name", "kind", "scope", "area", "component", "active", "revision", "rules")
 
 
 def flag(version):
@@ -48,6 +67,28 @@ def source_schema(path=INDEX_SOURCE):
     if len(found) != 1:
         raise ValueError(f"Expected one index SCHEMA constant in {path}")
     return int(found[0])
+
+
+def png(rgb, size=6):
+    """Return a small opaque PNG whose pixels mix the color with a darker stripe."""
+    dark = bytes(c // 2 for c in rgb)
+    rows = b"".join(
+        b"\x00" + b"".join((dark if x == y else bytes(rgb)) + b"\xff" for x in range(size))
+        for y in range(size)
+    )
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(
+            ">I", zlib.crc32(kind + data) & 0xFFFFFFFF
+        )
+
+    header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def pick(record, fields):
+    return {key: record[key] for key in fields if key in record}
 
 
 def releases(argv=None):
@@ -66,8 +107,12 @@ def releases(argv=None):
             help=f"Braindead {version} binary or extracted directory{note}",
         )
     parser.add_argument(
-        "--v09-schema", type=int, metavar="N",
-        help="Expected 0.9.0 index schema (default: SCHEMA in src/intel/index.rs)",
+        "--v10-schema", type=int, metavar="N",
+        help="Expected 1.0.0 index schema (default: SCHEMA in src/intel/index.rs)",
+    )
+    parser.add_argument(
+        "--v09-schema", type=int, choices=[4],
+        help="Compatibility flag for the published 0.9.0 schema (4)",
     )
     args = parser.parse_args(argv)
     paths = {v: getattr(args, v) for v in SCHEMAS if getattr(args, v) is not None}
@@ -79,21 +124,24 @@ def releases(argv=None):
             )
     if args.v09_schema is not None and "0.9.0" not in paths:
         parser.error("--v09-schema requires --v09")
-    if "0.9.0" in paths:
+    if args.v10_schema is not None and CANDIDATE not in paths:
+        parser.error("--v10-schema requires --v10")
+    schemas = dict(SCHEMAS)
+    if CANDIDATE in paths:
         try:
-            schema = args.v09_schema if args.v09_schema is not None else source_schema()
+            schema = args.v10_schema if args.v10_schema is not None else source_schema()
         except (OSError, ValueError) as error:
-            parser.error(f"{error}; pass --v09-schema")
-        if schema < SCHEMAS["0.8.0"]:
-            parser.error(f"0.9.0 schema {schema} is older than the 0.8.0 schema")
-        SCHEMAS["0.9.0"] = schema
+            parser.error(f"{error}; pass --v10-schema")
+        if schema < SCHEMAS["0.9.0"]:
+            parser.error(f"{CANDIDATE} schema {schema} is older than the 0.9.0 schema")
+        schemas[CANDIDATE] = schema
     for version, path in paths.items():
         if path.is_dir():
             path = path / ("braindead.exe" if os.name == "nt" else "braindead")
         if not path.is_file() or not os.access(path, os.X_OK):
             parser.error(f"Cannot execute {version} binary at {path}")
         paths[version] = path.resolve()
-    return paths
+    return paths, schemas
 
 
 def block(data):
@@ -102,10 +150,13 @@ def block(data):
 
 
 class Upgrade:
-    def __init__(self, work):
+    def __init__(self, work, schemas=SCHEMAS):
         self.work = work
+        self.schemas = schemas
         self.game = work / "Parcel Shop"
         self.other = work / "Other game"
+        self.library = work / "Freight Library"
+        self.vault = work / "Synthetic vault"
         self.home = work / "local"
         # Use the actual scripts, without seeding the 0.6 example note or test manifest.
         for folder in ("src", "tests"):
@@ -125,6 +176,7 @@ class Upgrade:
         self.cache_snapshot = None
         self.schema = None
         self.trace = None
+        self.lib = None
 
     def invoke(self, *args, root=None, home=None, data=b""):
         root = root or self.game
@@ -141,6 +193,20 @@ class Upgrade:
 
     def cli(self, *args, **kwargs):
         return json.loads(self.invoke("--json", *args, **kwargs))
+
+    def hidden(self, *args, **kwargs):
+        """Assert that a lookup is refused as unknown rather than revealing a record."""
+        try:
+            self.invoke("--json", *args, **kwargs)
+        except RuntimeError as error:
+            assert "not found" in str(error).lower(), error
+        else:
+            raise AssertionError(f"{self.version} exposed {args}")
+
+    def tool(self, tool, action, *args, root=None, home=None, data=None):
+        extra = ["--data", json.dumps(data)] if data is not None else []
+        return self.cli(tool, "--action", action, *args, *extra,
+                        root=root or self.library, home=home)
 
     def guides(self):
         previous = None if self.version == "0.3.0" else block(self.claude.read_bytes())
@@ -200,7 +266,7 @@ class Upgrade:
         result = self.cli("index")
         assert not result.get("warnings") and not result["files_with_diagnostics"], result
         stats = result["stats"]
-        assert stats["schema"] == SCHEMAS[self.version], stats
+        assert stats["schema"] == self.schemas[self.version], stats
         assert stats["files"] == self.scripts and stats["parsed"] == parsed, stats
         assert stats["reused"] == self.scripts - parsed, stats
         assert stats.get("removed", 0) == 0 and stats.get("skipped", 0) == 0, stats
@@ -210,7 +276,7 @@ class Upgrade:
             assert stats["cache"] == state, stats
 
     def incremental_index(self):
-        schema = SCHEMAS[self.version]
+        schema = self.schemas[self.version]
         changed = schema != self.schema
         if not changed:
             assert self.cache is not None and self.cache_snapshot is not None
@@ -279,6 +345,213 @@ class Upgrade:
         assert self.cli("timeline", **peer)["total"] == 0
         assert self.cli("timeline", root=self.other)["total"] == 0
 
+    # ---- 0.9.0 library: originals, styles and Obsidian import ----
+
+    def library_files(self):
+        """Stored originals and library records, keyed by path relative to the home."""
+        base = self.home / "library"
+        return {
+            path.relative_to(self.home).as_posix(): path.read_bytes()
+            for path in base.rglob("*") if path.is_file() and path.name != ".lock"
+        }
+
+    def ledger_files(self):
+        return {
+            path.relative_to(self.home).as_posix(): path.read_bytes()
+            for folder in self.home.glob("obsidian-*")
+            for path in folder.rglob("*") if path.is_file() and path.name != ".lock"
+        }
+
+    def obsidian(self, action, expect):
+        report = self.tool("obsidian", action, "--path", str(self.vault),
+                           data={"folder": "Shop"})
+        assert report["scope"] == "private" and not report["issues"], report
+        summary = report["summary"]
+        assert summary["conflicts"] == summary["issues"] == 0, report
+        assert (summary["notes"], summary["attachments"]) == (2, 1), report
+        for status, count in expect.items():
+            assert summary[status] == count, (status, report)
+        rows = {row["path"]: row for row in report["items"]}
+        assert set(rows) == {"Shop/Cart.md", "Shop/Pricing.md", "Shop/tile.png"}, report
+        return rows
+
+    def library_seed(self):
+        """Let the first library release write originals, styles and an import."""
+        self.library.mkdir()
+        (self.library / "default.project.json").write_text("{}", encoding="utf-8")
+        self.cli("init", root=self.library)
+        lib = {"pngs": {1: png((0, 170, 187)), 2: png((17, 204, 170))},
+               "private_png": png((200, 40, 90)), "tile": png((255, 136, 0))}
+        lib["style"] = self.tool("style", "save", "--scope", "project", "--area", "inventory",
+                                 "--component", "buttons", data={
+            "name": "Lagoon", "tags": ["freight"], "rules": {
+                "colors": {"accent": "#00aabb"}, "layout": {"inset": 8},
+                "typography": {"font": "Gotham"}, "interactions": {"hover": "brighten"},
+                "variants": {"disabled": {"colors": {"accent": "#445566"}}},
+            },
+        })["id"]
+        lib["secret"] = self.tool("style", "save", "--component", "panels", data={
+            "name": "Quiet Foundry", "rules": {"layout": {"border": 2}},
+        })
+        assert lib["secret"]["scope"] == "private", lib["secret"]
+        lib["secret"] = lib["secret"]["id"]
+        source = self.library / "ticket.png"
+        source.write_bytes(lib["pngs"][1])
+        first = self.tool("asset", "import", "--scope", "project", "--path", source.name,
+                          "--area", "inventory", "--component", "buttons",
+                          data={"kind": "icon", "name": "Freight ticket", "tags": ["freight"]})
+        assert first["style"] == lib["style"] and first["version"] == 1, first
+        lib["asset"] = first["id"]
+        source.write_bytes(lib["pngs"][2])
+        second = self.tool("asset", "import", "--id", lib["asset"], "--path", source.name)
+        assert second["version"] == 2, second
+        self.tool("asset", "activate", "--id", lib["asset"], data={"version": 1})
+        self.tool("style", "save", "--id", lib["style"], data={"assets": [lib["asset"]]})
+        secret = self.library / "secret.png"
+        secret.write_bytes(lib["private_png"])
+        private = self.tool("asset", "import", "--path", secret.name,
+                            data={"kind": "icon", "name": "Freight ticket draft"})
+        assert private["scope"] == "private", private
+        lib["private"] = private["id"]
+        # Originals must survive the removal of their project files.
+        source.unlink()
+        secret.unlink()
+        for kind in ("asset", "style"):
+            self.tool(kind, "grant", "--id", lib[kind], data={"project": str(self.game)})
+        shop = self.vault / "Shop"
+        shop.mkdir(parents=True)
+        (shop / "Cart.md").write_text(
+            "---\ntags: [checkout]\n---\nSee [[Pricing]] and ![[tile.png]].\n", encoding="utf-8"
+        )
+        (shop / "Pricing.md").write_text("Freight ticket discount #receipt\n", encoding="utf-8")
+        (shop / "tile.png").write_bytes(lib["tile"])
+        rows = self.obsidian("import", {"created": 3})
+        lib["notes"] = {path: rows[path]["id"] for path in ("Shop/Cart.md", "Shop/Pricing.md")}
+        lib["tile_asset"] = (rows["Shop/tile.png"]["id"], rows["Shop/tile.png"]["version"])
+        self.obsidian("import", {"unchanged": 3})
+        lib["records"] = {
+            key: self.tool("asset", "get", "--id", lib[key]) for key in ("asset", "private")
+        }
+        lib["history"] = self.tool("asset", "history", "--id", lib["asset"])["items"]
+        lib["styles"] = {key: self.tool("style", "get", "--id", lib[key])
+                         for key in ("style", "secret")}
+        lib["note_records"] = {key: self.cli("get", "--id", key, root=self.library)
+                               for key in lib["notes"].values()}
+        self.lib = lib
+        lib["files"] = self.library_files()
+        lib["ledger"] = self.ledger_files()
+
+    def restore(self, root, key, version, expected):
+        target = f"restored-{self.version}-{key}-v{version}.png"
+        result = self.tool("asset", "restore", "--id", key, "--path", target, root=root,
+                           data={"version": version})
+        assert result["verified"] and result["version"] == version, result
+        path = root / target
+        assert path.read_bytes() == expected, f"{key} v{version} restored other bytes"
+        path.unlink()
+
+    def library_reads(self):
+        lib = self.lib
+        for key, before in lib["records"].items():
+            after = self.tool("asset", "get", "--id", lib[key])
+            assert pick(after, ASSET_FIELDS) == pick(before, ASSET_FIELDS), (key, after)
+            assert (pick(after["version"], VERSION_FIELDS)
+                    == pick(before["version"], VERSION_FIELDS)), (key, after)
+        history = self.tool("asset", "history", "--id", lib["asset"])["items"]
+        assert ([pick(v, HISTORY_FIELDS) for v in history]
+                == [pick(v, HISTORY_FIELDS) for v in lib["history"]]), history
+        for key, before in lib["styles"].items():
+            after = self.tool("style", "get", "--id", lib[key])
+            assert pick(after, STYLE_FIELDS) == pick(before, STYLE_FIELDS), (key, after)
+        disabled = self.tool("style", "get", "--id", lib["style"], "--query", "variants.disabled")
+        assert json.dumps(disabled).count("#445566") == 1, disabled
+        for root in (self.library, self.game):
+            found = self.tool("style", "resolve", "--area", "inventory",
+                              "--component", "buttons", root=root)
+            assert (found["status"], found["id"]) == ("resolved", lib["style"]), found
+        panels = self.tool("style", "resolve", "--component", "panels")
+        assert (panels["status"], panels["id"]) == ("resolved", lib["secret"]), panels
+        for key, before in lib["note_records"].items():
+            assert self.cli("get", "--id", key, root=self.library) == before, key
+        # Restore originals whose project files no longer exist.
+        for version, data in lib["pngs"].items():
+            self.restore(self.library, lib["asset"], version, data)
+        self.restore(self.library, lib["private"], 1, lib["private_png"])
+        self.restore(self.game, lib["asset"], 1, lib["pngs"][1])
+        tile = self.vault / "Shop" / "tile.png"
+        stash = self.work / "tile-away.png"
+        tile.replace(stash)
+        try:
+            self.restore(self.library, *lib["tile_asset"], lib["tile"])
+        finally:
+            stash.replace(tile)
+
+    def library_privacy(self, peer):
+        lib = self.lib
+        # Grants reach the named game only; private records stay with their owner.
+        granted = self.tool("asset", "search", "--query", "freight", root=self.game)["items"]
+        assert [row["id"] for row in granted] == [lib["asset"]], granted
+        self.hidden("asset", "--action", "get", "--id", lib["private"], root=self.game)
+        self.hidden("asset", "--action", "get", "--id", lib["tile_asset"][0], root=self.game)
+        self.hidden("style", "--action", "get", "--id", lib["secret"], root=self.game)
+        empty = self.tool("style", "resolve", "--component", "panels", root=self.game)
+        assert empty["status"] == "empty", empty
+        self.cli("init", root=self.other)
+        for kind in ("asset", "style"):
+            assert not self.tool(kind, "search", "--query", "freight", root=self.other)["items"]
+        self.hidden("asset", "--action", "get", "--id", lib["asset"], root=self.other)
+        # A teammate copy of the library game with its own home sees none of it.
+        team = peer["root"].with_name(peer["root"].name + "-library")
+        shutil.copytree(self.library, team, ignore=shutil.ignore_patterns("*.lock"))
+        self.hidden("asset", "--action", "get", "--id", lib["asset"], root=team,
+                    home=peer["home"])
+        assert not self.cli("list", root=team, home=peer["home"])["results"]
+        private_notes = set(lib["notes"].values())
+        listed = {n["id"] for n in self.cli("list", root=self.library)["results"]}
+        # Global memory from the Parcel Shop is meant to reach every local game.
+        assert listed == private_notes | set(self.ids["global"]), listed
+        for root in (self.game, self.other):
+            assert not private_notes & {n["id"] for n in self.cli("list", root=root)["results"]}
+        shared = b"".join(p.read_bytes() for p in self.library.rglob("*") if p.is_file())
+        assert not any(key.encode() in shared for key in private_notes), "Private note in Git data"
+
+    def library_reimport(self):
+        lib = self.lib
+        rows = self.obsidian("import", {"unchanged": 3})
+        assert {p: rows[p]["id"] for p in lib["notes"]} == lib["notes"], rows
+        assert self.library_files() == lib["files"], "Unchanged reimport rewrote the library"
+        if self.version == LIBRARY[0]:
+            return
+        pricing = self.vault / "Shop" / "Pricing.md"
+        pricing.write_text(f"Freight ticket discount #receipt\nChecked by {self.version}.\n",
+                           encoding="utf-8")
+        rows = self.obsidian("import", {"updated": 1, "unchanged": 2})
+        key = lib["notes"]["Shop/Pricing.md"]
+        assert rows["Shop/Pricing.md"] == {"id": key, "kind": "note",
+                                           "path": "Shop/Pricing.md", "status": "update"}, rows
+        note = self.cli("get", "--id", key, root=self.library)
+        assert f"Checked by {self.version}." in note["text"] and note["scope"] == "private", note
+        lib["note_records"][key] = note
+        self.obsidian("import", {"unchanged": 3})
+        blobs = {k: v for k, v in self.library_files().items() if "/blobs/" in k}
+        assert blobs == {k: v for k, v in lib["files"].items() if "/blobs/" in k}
+
+    def library_stage(self, peer):
+        first = self.lib is None
+        if first:
+            self.library_seed()
+        else:
+            # Reading the previous release's library must not rewrite it.
+            assert self.library_files() == self.lib["files"], "Library changed before use"
+            assert self.ledger_files() == self.lib["ledger"], "Import ledger changed before use"
+        self.library_reads()
+        self.library_privacy(peer)
+        assert self.library_files() == self.lib["files"], "Library reads rewrote stored data"
+        self.library_reimport()
+        self.lib["files"] = self.library_files()
+        self.lib["ledger"] = self.ledger_files()
+        return "library seeded" if first else "library kept"
+
     def stage(self, version, binary):
         self.version, self.binary = version, binary
         actual = self.invoke("--version").decode().strip()
@@ -292,12 +565,15 @@ class Upgrade:
         self.memories(peer)
         if version in TRACED:
             self.private_trace(peer)
+        library = self.library_stage(peer) if version in LIBRARY else None
         assert self.stored == self.memory_files(), "A memory file was rewritten"
         print(
             f"PASS {version}: six memories, IDs, bytes, votes, links, source states, "
             f"{self.guide}, scope isolation, incremental index and warm start "
             f"(schema {self.schema}, {self.cache_action})"
-            + (", 15 private events" if self.trace else ""),
+            + (", 15 private events" if self.trace else "")
+            + (f", {library}: originals restored without sources, styles, "
+               "grant and private isolation, Obsidian reimport" if library else ""),
             flush=True,
         )
 
@@ -305,8 +581,8 @@ class Upgrade:
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run without -O so validation is enabled")
-    builds = releases()
+    builds, expected = releases()
     with tempfile.TemporaryDirectory(prefix="braindead-upgrade-") as tmp:
-        upgrade = Upgrade(Path(tmp).resolve())
+        upgrade = Upgrade(Path(tmp).resolve(), expected)
         for version, binary in builds.items():
             upgrade.stage(version, binary)

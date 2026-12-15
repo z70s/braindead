@@ -88,21 +88,44 @@ memory-only response.
 
 ## Index lifecycle
 
-Each index-backed request except a direct source excerpt walks the game and hashes UTF-8 `.lua` and `.luau` files
-with CRLF normalized to LF. Only changed or new files need another Luau
-parse. The full_moon syntax tree yields declarations and references.
+An index scan walks the game and hashes UTF-8 `.lua` and `.luau` files
+with CRLF normalized to LF. Warm scans can reuse files whose identity,
+size and change stamps are stable. They sample matching files and read
+all changed or uncertain files. A mismatch in the sample triggers a
+full read. Fast scans can still miss a change if the filesystem reports
+identical stamps and the file is outside the sample. Set
+`BRAINDEAD_INDEX_CHECK=verify` to read every file. Planning, regression
+and runtime evidence checks already require content verification.
+Read `stats.check`, `stats.read` and `stats.trusted` to see which check
+ran and how many files were read or reused by stamp.
+
+Automatic checks use the project root to identify storage. Windows
+uses fast checks only on local fixed disks or RAM disks. Linux requires
+a recognized local filesystem or overlay in `/proc/self/mountinfo`.
+macOS verifies roots under `/Volumes` or `/Network`. A nested mount
+or a concealed network share can escape that check. On NTFS, creating
+or changing another hard link outside the
+scanned tree can leave the original directory entry stale. Use
+`BRAINDEAD_INDEX_CHECK=verify` when storage or link metadata is uncertain.
+The scanner rejects files with multiple hard links when opening them.
+
+Only changed or new files need another Luau parse. The full_moon
+syntax tree yields declarations and references.
 The cache holds extracted facts and hashes, including names and import
 expressions. It does not store full scripts. Deleted paths disappear on
 the next scan. Inspect `index` statistics for parsed, reused and removed files.
 
 The local `index-<project hash>` directory is separate from durable notes.
-Index schema 4 reparses older cached files on first use to preserve child
-names in import paths. No changes to the game or its memories are needed.
+Index schema 5 rebuilds older caches on first use to record file identity
+and change stamps. No changes to the game or its memories are needed.
 Use `braindead index --rebuild` after a parser change or to discard cached
 facts. Existing notes from earlier releases need no conversion. Moving the
 game creates a new cache, just as moving it changes the private note key.
 
-The scanner skips linked directories, metadata and dependency trees such
+The scanner keeps nested Git repositories, initialized games and separate
+Roblox projects outside the parent index. A valid Rojo fragment mapping
+a Folder inside a game stays in scope. The scanner skips linked files
+and directories, metadata and dependency trees such
 as `.git`, `.braindead`, `vendor`, `node_modules` and top-level `Packages`,
 `build`, `target` and `dist`. A Git ignore rule alone does not exclude a
 script. Limits include 4 MiB per script, 256 MiB of input per scan, 32,768

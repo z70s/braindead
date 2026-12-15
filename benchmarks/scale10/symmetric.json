@@ -1,0 +1,1229 @@
+{
+  "setup": {
+    "protocol": "symmetric",
+    "reused_world": true,
+    "version": "braindead 1.0.0",
+    "exe_sha256": "92ad33ec0bdf9887169321f2f0c41c10a5109a140a5678e4a44fc0a9974dc732",
+    "fixture_sha256": "5371167655e77d859eceb20e35924bc22edb28d060e558045a468d53aaac1e2c",
+    "source_verification_s": 98.32035,
+    "notes": {
+      "count": 104,
+      "reused_project_notes": true,
+      "init_s": null,
+      "seed_s": null,
+      "validation_s": 2.19022,
+      "sha256": "c0951192ea4da9f5e7b115812b484ea66796ae2cf2cbfb9a2dbf19ab0ac61d9a"
+    },
+    "index_s": 1.357091,
+    "stats": {
+      "bytes": 2518337,
+      "cache": "created",
+      "cache_written": true,
+      "check": "fast",
+      "files": 5000,
+      "parsed": 5000,
+      "read": 5000,
+      "removed": 0,
+      "reused": 0,
+      "schema": 5,
+      "skipped": 0,
+      "trusted": 0
+    },
+    "lune": "lune 0.10.5"
+  },
+  "preflight": {
+    "cache_s": 0.18850770000062766,
+    "elapsed_s": 5.954355300000316,
+    "combinations_tested": 18,
+    "runner_pass": 4,
+    "explicit_lookup": {
+      "A": {
+        "local": {
+          "lookup_s": 0.000762,
+          "brief_s": null,
+          "brief_mode": null,
+          "pairs": [
+            0,
+            1
+          ],
+          "partial": null,
+          "note_count": 3,
+          "file_count": null,
+          "estimated_tokens": null
+        },
+        "brief": {
+          "lookup_s": 0.771844,
+          "brief_s": 0.771643,
+          "brief_mode": "indexed",
+          "pairs": [
+            0,
+            1
+          ],
+          "partial": true,
+          "note_count": 3,
+          "file_count": 0,
+          "estimated_tokens": 311
+        }
+      },
+      "B": {
+        "brief": {
+          "lookup_s": 0.641572,
+          "brief_s": 0.641315,
+          "brief_mode": "indexed",
+          "pairs": [
+            0,
+            1
+          ],
+          "partial": true,
+          "note_count": 3,
+          "file_count": 0,
+          "estimated_tokens": 382
+        },
+        "local": {
+          "lookup_s": 0.000655,
+          "brief_s": null,
+          "brief_mode": null,
+          "pairs": [
+            0,
+            1
+          ],
+          "partial": null,
+          "note_count": 3,
+          "file_count": null,
+          "estimated_tokens": null
+        }
+      }
+    }
+  },
+  "encoding": "cl100k_base",
+  "tiktoken": "0.14.0",
+  "fixture": {
+    "modules": 5000,
+    "lines": 101000,
+    "bytes": 2518337,
+    "notes": 104,
+    "sha256": "5371167655e77d859eceb20e35924bc22edb28d060e558045a468d53aaac1e2c"
+  },
+  "shared": {
+    "A7": {
+      "launch": 239,
+      "final": 5,
+      "other_input": 0,
+      "other_output": 0,
+      "startup_input": 8,
+      "startup_output": 257
+    },
+    "A8": {
+      "launch": 239,
+      "final": 5,
+      "other_input": 0,
+      "other_output": 0,
+      "startup_input": 8,
+      "startup_output": 257
+    },
+    "G7": {
+      "launch": 239,
+      "final": 5,
+      "other_input": 0,
+      "other_output": 0,
+      "startup_input": 8,
+      "startup_output": 257
+    },
+    "G8": {
+      "launch": 239,
+      "final": 5,
+      "other_input": 0,
+      "other_output": 0,
+      "startup_input": 8,
+      "startup_output": 257
+    },
+    "O7": {
+      "launch": 239,
+      "final": 9,
+      "other_input": 0,
+      "other_output": 0,
+      "startup_input": 8,
+      "startup_output": 257
+    },
+    "O8": {
+      "launch": 239,
+      "final": 5,
+      "other_input": 0,
+      "other_output": 0,
+      "startup_input": 8,
+      "startup_output": 257
+    }
+  },
+  "tasks": [
+    {
+      "slot": "A7",
+      "job": "A",
+      "arm": "local",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 30,
+          "at_s": 8.9e-05,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 10,
+          "output": 114,
+          "at_s": 2.934131,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3,
+          "lookup_s": 0.00067,
+          "query_tokens": 3,
+          "query_words": 1,
+          "requested_at_s": 2.911246
+        },
+        {
+          "action": "read",
+          "input": 32,
+          "output": 376,
+          "at_s": 6.382691,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 34,
+          "output": 3,
+          "at_s": 11.013269,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 254.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 2.934131,
+      "full_evidence_s": 2.934131,
+      "first_write_s": 10.91272,
+      "verified_s": 11.013168,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "lookups": 1,
+      "lookup_s": 0.00067,
+      "first_request_s": 2.911246,
+      "first_lookup_s": 0.00067,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 11.013269,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 85,
+      "tool_output": 523,
+      "normalized_tokens": 862.5
+    },
+    {
+      "slot": "A7",
+      "job": "B",
+      "arm": "brief",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 32,
+          "at_s": 7.2e-05,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 11,
+          "output": 311,
+          "at_s": 3.762703,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3,
+          "file_count": 0,
+          "brief_s": 0.847091,
+          "lookup_s": 0.847443,
+          "brief_mode": "indexed",
+          "partial": true,
+          "query_tokens": 3,
+          "query_words": 1,
+          "requested_at_s": 2.890651
+        },
+        {
+          "action": "read",
+          "input": 36,
+          "output": 373,
+          "at_s": 7.666127,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 38,
+          "output": 3,
+          "at_s": 10.949136,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 254.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 3.762703,
+      "full_evidence_s": 3.762703,
+      "first_write_s": 10.871158,
+      "verified_s": 10.949063,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "lookups": 1,
+      "lookup_s": 0.847443,
+      "first_request_s": 2.890651,
+      "first_lookup_s": 0.847443,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 10.949136,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 94,
+      "tool_output": 719,
+      "normalized_tokens": 1067.5
+    },
+    {
+      "slot": "A8",
+      "job": "A",
+      "arm": "brief",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 30,
+          "at_s": 9.4e-05,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 10,
+          "output": 241,
+          "at_s": 4.031116,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3,
+          "file_count": 0,
+          "brief_s": 0.832682,
+          "lookup_s": 0.833033,
+          "brief_mode": "indexed",
+          "partial": true,
+          "query_tokens": 3,
+          "query_words": 1,
+          "requested_at_s": 3.178436
+        },
+        {
+          "action": "read",
+          "input": 32,
+          "output": 376,
+          "at_s": 7.300231,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 34,
+          "output": 3,
+          "at_s": 11.124497,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 254.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 4.031116,
+      "full_evidence_s": 4.031116,
+      "first_write_s": 11.042676,
+      "verified_s": 11.124406,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "lookups": 1,
+      "lookup_s": 0.833033,
+      "first_request_s": 3.178436,
+      "first_lookup_s": 0.833033,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 11.124497,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 85,
+      "tool_output": 650,
+      "normalized_tokens": 989.5
+    },
+    {
+      "slot": "A8",
+      "job": "B",
+      "arm": "local",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 32,
+          "at_s": 7.9e-05,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 11,
+          "output": 137,
+          "at_s": 2.950028,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3,
+          "lookup_s": 0.001023,
+          "query_tokens": 3,
+          "query_words": 1,
+          "requested_at_s": 2.926751
+        },
+        {
+          "action": "read",
+          "input": 36,
+          "output": 373,
+          "at_s": 8.882974,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 38,
+          "output": 3,
+          "at_s": 12.418847,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 254.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 2.950028,
+      "full_evidence_s": 2.950028,
+      "first_write_s": 12.302904,
+      "verified_s": 12.418771,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "lookups": 1,
+      "lookup_s": 0.001023,
+      "first_request_s": 2.926751,
+      "first_lookup_s": 0.001023,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 12.418847,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 94,
+      "tool_output": 545,
+      "normalized_tokens": 893.5
+    },
+    {
+      "slot": "G7",
+      "job": "A",
+      "arm": "local",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 30,
+          "at_s": 5.5e-05,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 10,
+          "output": 114,
+          "at_s": 5.821757,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3,
+          "lookup_s": 0.000803,
+          "query_tokens": 3,
+          "query_words": 1,
+          "requested_at_s": 5.802375
+        },
+        {
+          "action": "read",
+          "input": 32,
+          "output": 376,
+          "at_s": 12.568703,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 34,
+          "output": 3,
+          "at_s": 19.846587,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 254.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 5.821757,
+      "full_evidence_s": 5.821757,
+      "first_write_s": 19.754998,
+      "verified_s": 19.846514,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "lookups": 1,
+      "lookup_s": 0.000803,
+      "first_request_s": 5.802375,
+      "first_lookup_s": 0.000803,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 19.846587,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 85,
+      "tool_output": 523,
+      "normalized_tokens": 862.5
+    },
+    {
+      "slot": "G7",
+      "job": "B",
+      "arm": "brief",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 32,
+          "at_s": 4.8e-05,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 11,
+          "output": 311,
+          "at_s": 6.390105,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3,
+          "file_count": 0,
+          "brief_s": 0.718482,
+          "lookup_s": 0.718821,
+          "brief_mode": "indexed",
+          "partial": true,
+          "query_tokens": 3,
+          "query_words": 1,
+          "requested_at_s": 5.644868
+        },
+        {
+          "action": "read",
+          "input": 36,
+          "output": 373,
+          "at_s": 12.471033,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 38,
+          "output": 3,
+          "at_s": 20.550913,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 254.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 6.390105,
+      "full_evidence_s": 6.390105,
+      "first_write_s": 20.450072,
+      "verified_s": 20.550837,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "lookups": 1,
+      "lookup_s": 0.718821,
+      "first_request_s": 5.644868,
+      "first_lookup_s": 0.718821,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 20.550913,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 94,
+      "tool_output": 719,
+      "normalized_tokens": 1067.5
+    },
+    {
+      "slot": "G8",
+      "job": "A",
+      "arm": "brief",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 30,
+          "at_s": 6.1e-05,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 10,
+          "output": 241,
+          "at_s": 5.792859,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3,
+          "file_count": 0,
+          "brief_s": 0.638181,
+          "lookup_s": 0.638446,
+          "brief_mode": "indexed",
+          "partial": true,
+          "query_tokens": 3,
+          "query_words": 1,
+          "requested_at_s": 5.13667
+        },
+        {
+          "action": "read",
+          "input": 32,
+          "output": 376,
+          "at_s": 11.882041,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 34,
+          "output": 3,
+          "at_s": 18.204334,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 254.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 5.792859,
+      "full_evidence_s": 5.792859,
+      "first_write_s": 18.119698,
+      "verified_s": 18.204268,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "lookups": 1,
+      "lookup_s": 0.638446,
+      "first_request_s": 5.13667,
+      "first_lookup_s": 0.638446,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 18.204334,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 85,
+      "tool_output": 650,
+      "normalized_tokens": 989.5
+    },
+    {
+      "slot": "G8",
+      "job": "B",
+      "arm": "local",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 32,
+          "at_s": 5e-05,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 11,
+          "output": 137,
+          "at_s": 5.885845,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3,
+          "lookup_s": 0.00074,
+          "query_tokens": 3,
+          "query_words": 1,
+          "requested_at_s": 5.86092
+        },
+        {
+          "action": "read",
+          "input": 36,
+          "output": 373,
+          "at_s": 13.000023,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 38,
+          "output": 3,
+          "at_s": 19.524801,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 254.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 5.885845,
+      "full_evidence_s": 5.885845,
+      "first_write_s": 19.411885,
+      "verified_s": 19.524726,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "lookups": 1,
+      "lookup_s": 0.00074,
+      "first_request_s": 5.86092,
+      "first_lookup_s": 0.00074,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 19.524801,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 94,
+      "tool_output": 545,
+      "normalized_tokens": 893.5
+    },
+    {
+      "slot": "O7",
+      "job": "A",
+      "arm": "local",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 30,
+          "at_s": 0.00024,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 10,
+          "output": 114,
+          "at_s": 2.409917,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3,
+          "lookup_s": 0.000635,
+          "query_tokens": 3,
+          "query_words": 1,
+          "requested_at_s": 2.391128
+        },
+        {
+          "action": "read",
+          "input": 32,
+          "output": 376,
+          "at_s": 4.87392,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 34,
+          "output": 3,
+          "at_s": 7.749792,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 256.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 2.409917,
+      "full_evidence_s": 2.409917,
+      "first_write_s": 7.667545,
+      "verified_s": 7.749558,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "lookups": 1,
+      "lookup_s": 0.000635,
+      "first_request_s": 2.391128,
+      "first_lookup_s": 0.000635,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 7.749792,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 85,
+      "tool_output": 523,
+      "normalized_tokens": 864.5
+    },
+    {
+      "slot": "O7",
+      "job": "B",
+      "arm": "brief",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 32,
+          "at_s": 0.000231,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 11,
+          "output": 311,
+          "at_s": 3.089239,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3,
+          "file_count": 0,
+          "brief_s": 0.671798,
+          "lookup_s": 0.672065,
+          "brief_mode": "indexed",
+          "partial": true,
+          "query_tokens": 3,
+          "query_words": 1,
+          "requested_at_s": 2.392678
+        },
+        {
+          "action": "read",
+          "input": 36,
+          "output": 373,
+          "at_s": 5.580263,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 38,
+          "output": 3,
+          "at_s": 8.389318,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 256.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 3.089239,
+      "full_evidence_s": 3.089239,
+      "first_write_s": 8.304993,
+      "verified_s": 8.389092,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "lookups": 1,
+      "lookup_s": 0.672065,
+      "first_request_s": 2.392678,
+      "first_lookup_s": 0.672065,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 8.389318,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 94,
+      "tool_output": 719,
+      "normalized_tokens": 1069.5
+    },
+    {
+      "slot": "O8",
+      "job": "A",
+      "arm": "brief",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 30,
+          "at_s": 0.000258,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 11,
+          "output": 230,
+          "at_s": 2.8429,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 3,
+          "file_count": 0,
+          "brief_s": 0.668572,
+          "lookup_s": 0.668857,
+          "brief_mode": "indexed",
+          "partial": false,
+          "query_tokens": 4,
+          "query_words": 2,
+          "requested_at_s": 2.152387
+        },
+        {
+          "action": "read",
+          "input": 32,
+          "output": 376,
+          "at_s": 5.414236,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 34,
+          "output": 3,
+          "at_s": 8.14213,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 254.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 2.8429,
+      "full_evidence_s": 2.8429,
+      "first_write_s": 8.059776,
+      "verified_s": 8.141887,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 3,
+      "lookups": 1,
+      "lookup_s": 0.668857,
+      "first_request_s": 2.152387,
+      "first_lookup_s": 0.668857,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 8.14213,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 86,
+      "tool_output": 639,
+      "normalized_tokens": 979.5
+    },
+    {
+      "slot": "O8",
+      "job": "B",
+      "arm": "local",
+      "actions": [
+        {
+          "action": "start",
+          "input": 9,
+          "output": 32,
+          "at_s": 0.000214,
+          "pairs": []
+        },
+        {
+          "action": "notes",
+          "input": 13,
+          "output": 99,
+          "at_s": 2.139012,
+          "pairs": [
+            0,
+            1
+          ],
+          "note_count": 2,
+          "lookup_s": 0.000778,
+          "query_tokens": 5,
+          "query_words": 2,
+          "requested_at_s": 2.115189
+        },
+        {
+          "action": "read",
+          "input": 36,
+          "output": 373,
+          "at_s": 4.725237,
+          "pairs": []
+        },
+        {
+          "action": "patch",
+          "input": 38,
+          "output": 3,
+          "at_s": 7.679828,
+          "pairs": [],
+          "correct_target_count": 2,
+          "lune_pass": true
+        }
+      ],
+      "shared_half": 254.5,
+      "status": "PASS",
+      "errors": [],
+      "first_evidence_s": 2.139012,
+      "full_evidence_s": 2.139012,
+      "first_write_s": 7.48515,
+      "verified_s": 7.679581,
+      "first_lookup_pairs": 2,
+      "first_lookup_notes": 2,
+      "lookups": 1,
+      "lookup_s": 0.000778,
+      "first_request_s": 2.115189,
+      "first_lookup_s": 0.000778,
+      "calls": 4,
+      "patches": 1,
+      "first_pass": true,
+      "failed_patches": 0,
+      "evidence_pairs": 2,
+      "charged_s": 7.679828,
+      "time_lower_bound": false,
+      "verified_sources": true,
+      "lune_rechecked": true,
+      "tool_input": 96,
+      "tool_output": 507,
+      "normalized_tokens": 857.5
+    }
+  ],
+  "summary": {
+    "local": {
+      "tasks": 6,
+      "passed": 6,
+      "first_pass": 6,
+      "timeouts": 0,
+      "failed_patches": 0,
+      "calls": 24,
+      "tool_input": 539,
+      "tool_output": 3166,
+      "shared_half": 1529.0,
+      "normalized_tokens": 5234.0,
+      "charged_s": 78.233124,
+      "normalized_tokens_per_success": 872.333333,
+      "charged_s_per_success": 13.038854,
+      "lookups": 6,
+      "first_evidence_s_stats": {
+        "n": 6,
+        "median": 2.94208,
+        "mean": 3.690115
+      },
+      "full_evidence_s_stats": {
+        "n": 6,
+        "median": 2.94208,
+        "mean": 3.690115
+      },
+      "first_write_s_stats": {
+        "n": 6,
+        "median": 11.607812,
+        "mean": 12.922534
+      },
+      "verified_s_stats": {
+        "n": 6,
+        "median": 11.715969,
+        "mean": 13.03872
+      },
+      "normalized_tokens_stats": {
+        "n": 6,
+        "median": 863.5,
+        "mean": 872.333333
+      },
+      "first_request_s_stats": {
+        "n": 6,
+        "median": 2.918998,
+        "mean": 3.667935
+      },
+      "first_lookup_s_stats": {
+        "n": 6,
+        "median": 0.000759,
+        "mean": 0.000775
+      },
+      "lookup_s_stats": {
+        "n": 6,
+        "median": 0.000759,
+        "mean": 0.000775
+      },
+      "first_lookup_pairs": 12,
+      "first_lookup_notes": 17,
+      "first_lookup_recall": 1.0,
+      "first_lookup_precision": 0.7058823529411765,
+      "full_evidence": 6,
+      "rechecked": 6
+    },
+    "brief": {
+      "tasks": 6,
+      "passed": 6,
+      "first_pass": 6,
+      "timeouts": 0,
+      "failed_patches": 0,
+      "calls": 24,
+      "tool_input": 538,
+      "tool_output": 4096,
+      "shared_half": 1529.0,
+      "normalized_tokens": 6163.0,
+      "charged_s": 77.360328,
+      "normalized_tokens_per_success": 1027.166667,
+      "charged_s_per_success": 12.893388,
+      "lookups": 6,
+      "first_evidence_s_stats": {
+        "n": 6,
+        "median": 3.89691,
+        "mean": 4.318154
+      },
+      "full_evidence_s_stats": {
+        "n": 6,
+        "median": 3.89691,
+        "mean": 4.318154
+      },
+      "first_write_s_stats": {
+        "n": 6,
+        "median": 10.956917,
+        "mean": 12.808062
+      },
+      "verified_s_stats": {
+        "n": 6,
+        "median": 11.036735,
+        "mean": 12.893259
+      },
+      "normalized_tokens_stats": {
+        "n": 6,
+        "median": 1028.5,
+        "mean": 1027.166667
+      },
+      "first_request_s_stats": {
+        "n": 6,
+        "median": 3.034543,
+        "mean": 3.565948
+      },
+      "first_lookup_s_stats": {
+        "n": 6,
+        "median": 0.695443,
+        "mean": 0.729777
+      },
+      "lookup_s_stats": {
+        "n": 6,
+        "median": 0.695443,
+        "mean": 0.729777
+      },
+      "first_lookup_pairs": 12,
+      "first_lookup_notes": 18,
+      "first_lookup_recall": 1.0,
+      "first_lookup_precision": 0.6666666666666666,
+      "full_evidence": 6,
+      "rechecked": 6
+    }
+  },
+  "pairs": [
+    {
+      "job": "A",
+      "local": "A7",
+      "brief": "A8",
+      "brief_minus_local": {
+        "first_evidence_s": 1.096985,
+        "full_evidence_s": 1.096985,
+        "first_write_s": 0.129956,
+        "verified_s": 0.111238,
+        "normalized_tokens": 127.0,
+        "calls": 0
+      }
+    },
+    {
+      "job": "B",
+      "local": "A8",
+      "brief": "A7",
+      "brief_minus_local": {
+        "first_evidence_s": 0.812675,
+        "full_evidence_s": 0.812675,
+        "first_write_s": -1.431746,
+        "verified_s": -1.469708,
+        "normalized_tokens": 174.0,
+        "calls": 0
+      }
+    },
+    {
+      "job": "A",
+      "local": "G7",
+      "brief": "G8",
+      "brief_minus_local": {
+        "first_evidence_s": -0.028898,
+        "full_evidence_s": -0.028898,
+        "first_write_s": -1.6353,
+        "verified_s": -1.642246,
+        "normalized_tokens": 127.0,
+        "calls": 0
+      }
+    },
+    {
+      "job": "B",
+      "local": "G8",
+      "brief": "G7",
+      "brief_minus_local": {
+        "first_evidence_s": 0.50426,
+        "full_evidence_s": 0.50426,
+        "first_write_s": 1.038187,
+        "verified_s": 1.026111,
+        "normalized_tokens": 174.0,
+        "calls": 0
+      }
+    },
+    {
+      "job": "A",
+      "local": "O7",
+      "brief": "O8",
+      "brief_minus_local": {
+        "first_evidence_s": 0.432983,
+        "full_evidence_s": 0.432983,
+        "first_write_s": 0.392231,
+        "verified_s": 0.392329,
+        "normalized_tokens": 115.0,
+        "calls": 0
+      }
+    },
+    {
+      "job": "B",
+      "local": "O8",
+      "brief": "O7",
+      "brief_minus_local": {
+        "first_evidence_s": 0.950227,
+        "full_evidence_s": 0.950227,
+        "first_write_s": 0.819843,
+        "verified_s": 0.709511,
+        "normalized_tokens": 212.0,
+        "calls": 0
+      }
+    }
+  ]
+}

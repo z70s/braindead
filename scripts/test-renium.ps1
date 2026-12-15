@@ -82,6 +82,46 @@ function Invoke-LibraryCommand {
     return $result
 }
 
+function Test-ReniumOnboard {
+    # A third project deliberately starts without Braindead initialization.
+    $game = Join-Path $sandbox 'Harbor Discovery'
+    $null = Invoke-SmokeCommand $rbx @('init', $game)
+    $scripts = Join-Path $game 'Discovery'
+    $null = New-Item -ItemType Directory -Path $scripts
+    $source = Join-Path $scripts 'FreightLedger.luau'
+    $relative = 'Discovery/FreightLedger.luau'
+    [IO.File]::WriteAllText($source, "local M = {}`nfunction M.freightDue() return 7 end`nreturn M`n")
+    $hash = (Get-FileHash -LiteralPath $source).Hash
+    $state = Join-Path $game '.braindead'
+    $page = Invoke-LibraryCommand @('onboard', '--action', 'preview', '--path', 'Discovery',
+        '--limit', '1', '--offset', '0', '--budget', '600') -Game $game
+    if ($page.items.Count -ne 1 -or $page.items[0].path -ne $relative -or $page.scope -ne 'private') {
+        throw 'Renium onboard preview failed to isolate the requested script.'
+    }
+    Invoke-LibraryCommand @('onboard', '--action', 'preview', '--path', '../outside') -Game $game -Reject
+    Invoke-LibraryCommand @('onboard', '--action', 'apply', '--budget', '127') -Game $game -Reject
+    $hint = Invoke-LibraryCommand @('brief', '--query', 'FreightLedger', '--path', $relative) -Game $game
+    if ($hint.onboard.items[0].path -ne $relative -or (Test-Path -LiteralPath $state)) {
+        throw 'Expected a private pre-init hint without creating project storage.'
+    }
+    $null = Invoke-LibraryCommand @('init') -Game $game -Write
+    foreach ($action in @('apply', 'refresh', 'status')) {
+        $report = Invoke-LibraryCommand @('onboard', '--action', $action, '--path', 'Discovery',
+            '--budget', '600') -Game $game -Write:($action -ne 'status')
+        if ($report.action -ne $action -or $report.scope -ne 'private' -or $report.estimated_tokens -gt 600) {
+            throw "Unexpected Renium onboard $action result."
+        }
+    }
+    $after = Invoke-LibraryCommand @('brief', '--query', 'FreightLedger', '--detail', 'full', '--budget', '400') -Game $game
+    $other = Invoke-LibraryCommand @('brief', '--query', 'FreightLedger', '--budget', '400') -Game $second
+    if ((Get-FileHash -LiteralPath $source).Hash -ne $hash -or
+        ($after | ConvertTo-Json -Depth 20 -Compress) -notmatch 'FreightLedger' -or
+        ($other | ConvertTo-Json -Depth 20 -Compress) -match 'FreightLedger') {
+        throw 'Project discovery changed source, lost the script or crossed project boundaries.'
+    }
+    Write-Output 'Passed private Roblox discovery, scoped maintenance and CLI parity through Renium.'
+}
+
 function Test-ReniumLibrary {
     # Two synthetic 4x4 RGB PNGs. No external files or image services.
     $blue = Join-Path $first 'blue tile.png'
@@ -423,6 +463,9 @@ try {
         }
         if ([version]($manifest.version -split '-')[0] -ge [version]'0.9.0') {
             Test-ReniumLibrary
+        }
+        if ([version]($manifest.version -split '-')[0] -ge [version]'1.0.0') {
+            Test-ReniumOnboard
         }
     } finally {
         Pop-Location

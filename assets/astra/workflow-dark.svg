@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="113" viewBox="0 0 1000 113" role="img" aria-labelledby="workflow-dark-title workflow-dark-desc">
+<title id="workflow-dark-title">From project to brief</title>
+<desc id="workflow-dark-desc">Initialize the project. Index the code. Request a brief.</desc>
+<defs>
+<pattern id="workflow-dark-tone" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(32)"><circle cx="4.5" cy="4.5" r="2" fill="#151613"/></pattern>
+<pattern id="workflow-dark-dense" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(32)"><circle cx="3.5" cy="3.5" r="2" fill="#151613"/></pattern>
+<pattern id="workflow-dark-big" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(32)"><circle cx="7" cy="7" r="3" fill="#151613"/></pattern>
+</defs>
+<g stroke="#151613" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+<g transform="translate(7 20) rotate(-5 41 35)" fill="#D2FA42">
+<path d="M9 10H38L49 21H94V75H8Z" fill="#151613"/>
+<path d="M3 3H38L49 14H89V69H3Z"/>
+<path d="M8 69L18 26H102L89 69Z" fill="#FFF9E6"/>
+<path d="M56 37V59M45 48H67" stroke-width="6"/>
+</g>
+<g transform="translate(372 7) rotate(5 42 45)">
+<path d="M7 64L51 48L94 65L52 90Z" fill="#D2FA42"/>
+<path d="M6 48L49 30L93 48L53 72Z" fill="#FF604F"/>
+<path d="M5 31L49 12L93 31L53 54Z" fill="#FFF9E6"/>
+<path d="M33 30L53 21M46 35L65 26" stroke-width="3"/>
+</g>
+<g transform="translate(724 10) rotate(-5 44 43)" fill="#FFF9E6">
+<path d="M4 13H97V80H4Z" fill="#151613"/>
+<path d="M0 10H13V0H51L59 10H92V74H0Z"/>
+<path d="M12 32H78M12 46H65M12 60H45" stroke-width="4"/>
+<path d="M63 56L73 65L94 35" stroke-width="9" stroke="#FF604F" fill="none"/>
+</g>
+<path d="M260 58H327L312 46M327 58L312 71M611 58H678L663 46M678 58L663 71" stroke="#FF604F" fill="none" stroke-width="6"/>
+</g><text x="132" y="70" fill="#FFF9E6" stroke="none" font-family="Consolas, Liberation Mono, Courier New, monospace" font-size="36" font-weight="700" >init</text><text x="483" y="70" fill="#FFF9E6" stroke="none" font-family="Consolas, Liberation Mono, Courier New, monospace" font-size="36" font-weight="700" >index</text><text x="843" y="70" fill="#FFF9E6" stroke="none" font-family="Consolas, Liberation Mono, Courier New, monospace" font-size="36" font-weight="700" >brief</text>
+</svg>

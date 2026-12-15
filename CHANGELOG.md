@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.0.0
+
+- New `onboard` command for existing Roblox games with the actions
+  `preview`, `apply`, `refresh` and `status`. `preview` and `status` are
+  read-only. `apply` and `refresh` keep a private local catalog keyed by
+  the canonical game root and never write into the project. Optional
+  `path`, `limit`, `offset` and `budget` arguments page the reply. See the
+  [onboarding guide](docs/onboarding.md).
+- An ordinary `brief` in a recognized game can add a short, private
+  `brief.onboard` hint, even before `init`. When several games qualify,
+  it returns `select_root` with relative project paths instead of
+  guessing. Hints are untrusted observations and never import originals.
+- `brief` can answer a clear match to verified local rules with
+  `mode: "memory"` and `partial: true`, reading only the linked files.
+  Request `--detail full` (MCP `"detail": "full"`) for the indexed code
+  and graph search. See [choosing how much code to inspect](docs/search.md#choose-how-much-code-to-inspect).
+- The Luau index moves to schema 5. Records carry file change stamps, so
+  a warm run reads only files it cannot vouch for plus a random sample.
+  Set `BRAINDEAD_INDEX_CHECK=verify` to hash every file. The cache keeps
+  the name `luau-v1.cache` and is rebuilt once on first use.
+- `init --agents` replaces unmodified guide blocks from every earlier
+  release, including the shared 0.8/0.9 block, with the 1.0 instructions.
+  Customized blocks stay untouched.
+- The CLI, MCP server and Renium plugin expose `onboard` and the `detail`
+  argument of `brief`. Release archives now include every local SVG the
+  README references. See the [upgrade instructions](docs/releases/1.0.0.md).
+
 ## 0.9.0
 
 - `brief` can put a matching code location next to its note or test.

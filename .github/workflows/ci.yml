@@ -23,8 +23,12 @@ defaults:
 
 jobs:
   lint:
-    name: fmt + clippy
-    runs-on: ubuntu-latest
+    name: fmt + clippy (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -75,11 +79,7 @@ jobs:
       - run: python scripts/notices.py --check
       - run: cargo build --release --locked
       - run: python scripts/package.py --out dist
-      - name: Check archive layout, notices and checksum
+      - name: Verify and run the installed release archive
         run: |
-          tar -tzf dist/braindead-*-linux-x64.tar.gz | LC_ALL=C sort > contents.txt
-          printf '%s\n' AGENTS.md LICENSE README.md THIRD_PARTY_NOTICES.txt assets/astra/banner.svg braindead renium-plugin.json | diff - contents.txt
-          for file in LICENSE THIRD_PARTY_NOTICES.txt assets/astra/banner.svg; do
-            tar -xOzf dist/braindead-*-linux-x64.tar.gz "$file" | cmp - "$file"
-          done
-          cd dist && sha256sum -c ./*.sha256
+          python -B scripts/verify-install.py --out dist
+          (cd dist && sha256sum -c ./*.sha256)

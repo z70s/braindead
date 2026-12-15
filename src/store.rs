@@ -82,10 +82,16 @@ fn file_digest(root: &Path, path: &str) -> Result<String> {
         .strip_prefix(root)?
         .to_str()
         .context("Expected a UTF-8 path")?;
-    validate_path(&relative.replace('\\', "/"))?;
+    let relative = relative.replace('\\', "/");
+    validate_path(&relative)?;
+    if let Some((parent, _)) = relative.rsplit_once('/') {
+        crate::onboard::check_ancestors(root, parent)?;
+    }
     let mut data = Vec::new();
     const MAX: u64 = 16 * 1024 * 1024;
-    File::open(source)?.take(MAX + 1).read_to_end(&mut data)?;
+    let file = File::open(source)?;
+    crate::library::require_single_link(&file)?;
+    file.take(MAX + 1).read_to_end(&mut data)?;
     ensure!(data.len() as u64 <= MAX, "Linked file exceeds 16 MiB");
     let hash = match std::str::from_utf8(&data) {
         Ok(s) if s.contains("\r\n") => blake3::hash(s.replace("\r\n", "\n").as_bytes()),
@@ -179,6 +185,13 @@ impl Entry {
             chrono::DateTime::parse_from_rfc3339(date)?;
         }
         Ok(())
+    }
+
+    /// Compare the exact, CRLF-normalized snapshot used by the Luau reader.
+    pub(crate) fn matches_source(&self, source: &str) -> bool {
+        self.digest
+            .as_deref()
+            .is_some_and(|expected| blake3::hash(source.as_bytes()).to_hex().as_str() == expected)
     }
 
     pub fn status(&self, root: &Path) -> &'static str {
@@ -338,16 +351,27 @@ impl Store {
             .canonicalize()
             .with_context(|| format!("Cannot open {}", start.display()))?;
         ensure!(start.is_dir(), "--root must be a directory");
-        let root = start
+        let mut root = start
             .ancestors()
             .find(|p| {
                 p.join(".braindead").exists()
                     || p.join("renium.project.jsonc").is_file()
-                    || p.join("default.project.json").is_file()
+                    || (p.join("default.project.json").is_file()
+                        && crate::onboard::nested_game_marker(p, "default.project.json"))
                     || p.join(".git").exists()
             })
             .unwrap_or(&start)
             .to_path_buf();
+        // An explicitly selected Rojo game can use a custom marker such as
+        // Harbor.project.json. Do not initialize the enclosing repository
+        // when an onboarding choice points to that game.
+        if let Some(game) = start
+            .ancestors()
+            .take_while(|path| *path != root)
+            .find(|path| crate::onboard::game_marker(path))
+        {
+            root = game.to_path_buf();
+        }
         let shared = root.join(".braindead");
         check_dir(&shared)?;
         // A shell may start anywhere, including a home directory with a
