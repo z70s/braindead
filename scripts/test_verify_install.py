@@ -210,21 +210,38 @@ class InstallTest(unittest.TestCase):
         manifest = {
             "schemaVersion": 1,
             "name": "braindead",
-            "version": "1.0.0",
+            "version": "1.1.0",
             "guide": "AGENTS.md",
             "executable": {
                 "windows": ["braindead.exe", "plugin"],
                 "macos": ["braindead", "plugin"],
                 "linux": ["braindead", "plugin"],
             },
-            "commands": {"doctor": {}, "brief": {}, "onboard": {}},
+            "commands": {name: {} for name in ("doctor", "brief", "onboard", "begin", "sync", "finish")},
         }
         (install_dir / "renium-plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
 
         def fake_run(cmd, *, cwd, env, input, stdout, check, timeout):
             args = cmd[1:]
             if args == ["--version"]:
-                return subprocess.CompletedProcess(cmd, 0, b"braindead 1.0.0\n")
+                return subprocess.CompletedProcess(cmd, 0, b"braindead 1.1.0\n")
+            if args[:4] == ["--root", str(cwd), "setup", "--host"]:
+                host = args[4]
+                name = {"codex": ".codex/hooks.json", "claude": ".claude/settings.local.json"}[host]
+                path = Path(cwd) / name
+                action = args[5].removeprefix("--") if len(args) > 5 else "preview"
+                changed = (action == "apply" and not path.exists()) or action == "remove"
+                if action == "apply":
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_bytes(b'{"hooks":{"UserPromptSubmit":[{}],"Stop":[{}]}}')
+                if action == "remove":
+                    path.unlink()
+                response = {
+                    "action": action, "status": "installed" if path.exists() else "absent",
+                    "would_change": not path.exists(), "changed": changed,
+                    "installed": path.exists(), "managed": path.exists(),
+                }
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(response).encode())
             if args == ["--json", "onboard", "--action", "preview", "--path", "src"]:
                 return subprocess.CompletedProcess(
                     cmd, 0, b'{"scope":"private","items":[{"path":"src/Ferry.luau"}]}'
@@ -238,6 +255,10 @@ class InstallTest(unittest.TestCase):
                 return subprocess.CompletedProcess(
                     cmd, 0, json.dumps({"ready": True, "root": str(cwd)}).encode("utf-8")
                 )
+            if args[:1] == ["--json"] and args[1] in ("begin", "sync", "finish"):
+                self.assertEqual(args[2:], ["--task", "package", "--path", "src/Ferry.luau"])
+                response = {"command": args[1], "task": "package", "open": []}
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(response).encode("utf-8"))
             if args == ["plugin"]:
                 req = json.loads(input.decode("utf-8"))
                 self.assertEqual(req["command"], "doctor")
@@ -248,7 +269,7 @@ class InstallTest(unittest.TestCase):
                         {
                             "protocol": 1,
                             "ok": True,
-                            "result": {"ready": True, "version": "1.0.0", "root": str(cwd)},
+                            "result": {"ready": True, "version": "1.1.0", "root": str(cwd)},
                         }
                     ).encode("utf-8"),
                 )
@@ -257,7 +278,7 @@ class InstallTest(unittest.TestCase):
         smoke_work = self.work / "smoke-work"
         smoke_work.mkdir()
         with mock.patch.object(subprocess, "run", side_effect=fake_run):
-            verify.smoke(smoke_work, exe, "windows", "1.0.0")
+            verify.smoke(smoke_work, exe, "windows", "1.1.0")
 
         # Wrong binary version fails smoke check
         smoke_bad = self.work / "smoke-bad"

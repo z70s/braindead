@@ -4,9 +4,9 @@
 Supply a native executable or an extracted package directory for each release.
 0.3.0 through 0.6.0 are required. Each optional later stage continues the same
 game and needs the previous one: --v07 (index schema 4), --v08 (warm reuse of
-schema 4), --v09 (the published 0.9.0, still schema 4) and --v10 for 1.0.0.
-The 1.0.0 index schema defaults to the SCHEMA constant in src/intel/index.rs
-of this checkout; override it with --v10-schema.
+schema 4), --v09 (still schema 4), --v10 (schema 5) and --v11 for 1.1.0.
+The 1.1.0 index schema defaults to the SCHEMA constant in src/intel/index.rs
+of this checkout. Override it with --v11-schema.
 
 From 0.9.0 on, a separate synthetic library game also keeps original files,
 styles and an Obsidian import. 0.9.0 writes them and every later stage must
@@ -29,20 +29,21 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "examples" / "parcel-shop"
-# 1.0.0 is filled in from the source tree or --v10-schema before the run.
+# The final stage uses the source tree or --v11-schema.
 SCHEMAS = {
     "0.3.0": 1, "0.4.0": 2, "0.5.0": 2, "0.6.0": 3, "0.7.0": 4, "0.8.0": 4,
-    "0.9.0": 4, "1.0.0": None,
+    "0.9.0": 4, "1.0.0": 5, "1.1.0": None,
 }
-CANDIDATE = "1.0.0"
-OPTIONAL = {"0.7.0", "0.8.0", "0.9.0", "1.0.0"}
+VERSIONS = tuple(SCHEMAS)
+CANDIDATE = VERSIONS[-1]
+OPTIONAL = VERSIONS[VERSIONS.index("0.7.0"):]
 # Each later optional stage must upgrade a game the previous real release wrote.
-REQUIRES = {"0.8.0": "0.7.0", "0.9.0": "0.8.0", "1.0.0": "0.9.0"}
-TRACED = {"0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "1.0.0"}
+REQUIRES = dict(zip(OPTIONAL[1:], OPTIONAL))
+TRACED = VERSIONS[VERSIONS.index("0.5.0"):]
 # Releases whose agent guide block may stay identical to the previous one.
 GUIDE_MAY_STAY = {"0.9.0", "1.0.0"}
 # Releases with the asset library, styles and Obsidian import. The first seeds them.
-LIBRARY = ("0.9.0", "1.0.0")
+LIBRARY = VERSIONS[VERSIONS.index("0.9.0"):]
 INDEX_SOURCE = ROOT / "src" / "intel" / "index.rs"
 PRICE = "src/server/Pricing.luau"
 CLIENT = "src/client/ShopClient.client.luau"
@@ -106,14 +107,15 @@ def releases(argv=None):
             dest=version, type=Path, metavar="PATH", required=version not in OPTIONAL,
             help=f"Braindead {version} binary or extracted directory{note}",
         )
-    parser.add_argument(
-        "--v10-schema", type=int, metavar="N",
-        help="Expected 1.0.0 index schema (default: SCHEMA in src/intel/index.rs)",
-    )
-    parser.add_argument(
-        "--v09-schema", type=int, choices=[4],
-        help="Compatibility flag for the published 0.9.0 schema (4)",
-    )
+    # Published schemas are fixed. Continue accepting their historical flags.
+    schema_options = VERSIONS[VERSIONS.index("0.9.0"):]
+    for version in schema_options:
+        parser.add_argument(
+            f"{flag(version)}-schema", dest=f"schema_{version}", type=int,
+            choices=None if version == CANDIDATE else [SCHEMAS[version]],
+            help=(f"Expected {version} index schema (default: SCHEMA in src/intel/index.rs)"
+                  if version == CANDIDATE else f"Compatibility flag for the published {version} schema"),
+        )
     args = parser.parse_args(argv)
     paths = {v: getattr(args, v) for v in SCHEMAS if getattr(args, v) is not None}
     for version, previous in REQUIRES.items():
@@ -122,18 +124,19 @@ def releases(argv=None):
                 f"{flag(version)} requires {flag(previous)} so {version} upgrades "
                 f"from a real {previous} game"
             )
-    if args.v09_schema is not None and "0.9.0" not in paths:
-        parser.error("--v09-schema requires --v09")
-    if args.v10_schema is not None and CANDIDATE not in paths:
-        parser.error("--v10-schema requires --v10")
+    for version in schema_options:
+        if getattr(args, f"schema_{version}") is not None and version not in paths:
+            parser.error(f"{flag(version)}-schema requires {flag(version)}")
     schemas = dict(SCHEMAS)
     if CANDIDATE in paths:
         try:
-            schema = args.v10_schema if args.v10_schema is not None else source_schema()
+            override = getattr(args, f"schema_{CANDIDATE}")
+            schema = override if override is not None else source_schema()
         except (OSError, ValueError) as error:
-            parser.error(f"{error}; pass --v10-schema")
-        if schema < SCHEMAS["0.9.0"]:
-            parser.error(f"{CANDIDATE} schema {schema} is older than the 0.9.0 schema")
+            parser.error(f"{error}. Pass {flag(CANDIDATE)}-schema")
+        previous = REQUIRES[CANDIDATE]
+        if schema < SCHEMAS[previous]:
+            parser.error(f"{CANDIDATE} schema {schema} is older than the {previous} schema")
         schemas[CANDIDATE] = schema
     for version, path in paths.items():
         if path.is_dir():
@@ -181,7 +184,8 @@ class Upgrade:
     def invoke(self, *args, root=None, home=None, data=b""):
         root = root or self.game
         env = dict(os.environ, BRAINDEAD_HOME=str(home or self.home),
-                   RENIUM_PLUGIN_HOME=str(self.work / "rbx"))
+                   RENIUM_PLUGIN_HOME=str(self.work / "rbx"),
+                   CODEX_HOME=str(self.work / "codex"), CLAUDE_CONFIG_DIR=str(self.work / "claude"))
         process = subprocess.run(
             [self.binary, *args], env=env, cwd=root, input=data,
             capture_output=True, timeout=30,
@@ -210,7 +214,25 @@ class Upgrade:
 
     def guides(self):
         previous = None if self.version == "0.3.0" else block(self.claude.read_bytes())
-        self.cli("init", "--agents")
+        if self.version == CANDIDATE:
+            # First encounter with the new binary: preview and migrate a real
+            # installation with a customized AGENTS block and a stock CLAUDE block.
+            setup = ("--root", str(self.game), "setup", "--host", "claude")
+            ignore = self.game / ".braindead" / ".gitignore"
+            settings = self.game / ".claude" / "settings.local.json"
+            preview = self.cli(*setup, "--agents")
+            assert preview["guides"] == {"AGENTS.md": "customized", "CLAUDE.md": "update"}, preview
+            assert not preview["changed"] and preview["would_change"] and not settings.exists()
+            assert block(self.claude.read_bytes()) == previous and ignore.read_bytes() == b".lock\n.tmp*\n"
+            applied = self.cli(*setup, "--apply", "--agents")
+            assert applied["changed"] and applied["installed"] and applied["managed"], applied
+            assert ignore.read_bytes() == b".lock\n.tmp*\n/reports/\n"
+            repeated = self.cli(*setup, "--apply", "--agents")
+            assert not repeated["changed"] and repeated["guides"]["CLAUDE.md"] == "current", repeated
+            assert self.cli(*setup, "--remove")["status"] == "absent"
+            assert not settings.exists() and ignore.read_bytes().endswith(b"/reports/\n")
+        else:
+            self.cli("init", "--agents")
         fresh = self.work / f"fresh-{self.version}"
         fresh.mkdir()
         (fresh / "default.project.json").write_text("{}", encoding="utf-8")
@@ -552,6 +574,26 @@ class Upgrade:
         self.lib["ledger"] = self.ledger_files()
         return "library seeded" if first else "library kept"
 
+    def workflow(self):
+        # A local task sees both old linked records when their file changes,
+        # and a revert must clear the warning without rewriting either note.
+        args = ("--task", "upgrade", "--budget", "4000")
+        initial = self.cli("begin", "--query", "Pricing", *args)
+        assert initial["stale"]["total"] == 0, initial
+        price = self.game / PRICE
+        original = price.read_bytes()
+        try:
+            price.write_bytes(original + b"\n-- changed during workflow check\n")
+            changed = self.cli("sync", *args)
+            assert changed["changes"]["total"] == 1, changed
+            stale = {item["id"] for item in changed["stale"]["items"]}
+            assert stale == {self.ids[scope][0] for scope in ("project", "private")}, changed
+        finally:
+            price.write_bytes(original)
+        final = self.cli("finish", *args)
+        assert final["task"] == "upgrade" and final["stale"]["total"] == 0, final
+        assert final["changes"]["total"] == 0, final
+
     def stage(self, version, binary):
         self.version, self.binary = version, binary
         actual = self.invoke("--version").decode().strip()
@@ -566,6 +608,8 @@ class Upgrade:
         if version in TRACED:
             self.private_trace(peer)
         library = self.library_stage(peer) if version in LIBRARY else None
+        if version == CANDIDATE:
+            self.workflow()
         assert self.stored == self.memory_files(), "A memory file was rewritten"
         print(
             f"PASS {version}: six memories, IDs, bytes, votes, links, source states, "
@@ -573,7 +617,8 @@ class Upgrade:
             f"(schema {self.schema}, {self.cache_action})"
             + (", 15 private events" if self.trace else "")
             + (f", {library}: originals restored without sources, styles, "
-               "grant and private isolation, Obsidian reimport" if library else ""),
+               "grant and private isolation, Obsidian reimport" if library else "")
+            + (", hook setup, removal and workflow checks" if version == CANDIDATE else ""),
             flush=True,
         )
 

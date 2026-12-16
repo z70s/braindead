@@ -752,6 +752,16 @@ pub(crate) fn dispatch(store: &Store, args: Value) -> Result<Value> {
 
 pub(crate) use safe::{check_ancestors, nested as nested_game_marker};
 
+/// A manually selected game can lack a project marker. Reuse discovery's
+/// root, storage and collection checks without importing or caching anything.
+pub(crate) fn check_setup_root(store: &Store) -> Result<()> {
+    ensure!(
+        safe::choices(store)?.is_empty(),
+        "Select an individual game root, not a collection"
+    );
+    Ok(())
+}
+
 /// Validate a specifically selected game with a non-default Rojo file name.
 pub(crate) fn game_marker(root: &std::path::Path) -> bool {
     safe::project_marker(root).is_ok()

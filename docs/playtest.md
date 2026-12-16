@@ -1,7 +1,10 @@
 # Learning from Renium playtests
 
-Run `braindead init` once in the game directory. Choose either a new Studio
-test or an existing report. Both paths use the same local analysis.
+Use one confirmed game. If [hook setup](hooks.md) already initialized it,
+skip `init`. Otherwise run `braindead init` once with permission in the
+game directory. Choose either an existing report or a new Studio test.
+Both paths use the same local analysis. Setup and hooks never start Play.
+Confirm the intended place, binding and authorization before a live test.
 
 ## Run a test
 
@@ -54,6 +57,14 @@ for selecting a test relevant to the memory.
 
 ## Import a report offline
 
+For automatic checks, keep a complete Renium JSON file in the private
+[report inbox](workflow.md#report-inbox). Verify that the inbox is
+ignored and untracked before adding files. A Stop hook calls `finish` to
+inspect it. To associate a report with one specific task instead, use
+`sync --task TASK --report PATH` with that task ID and an ignored
+project-relative file outside the inbox. Imported passes cannot establish
+which source revision was tested or clear previous failures.
+
 Pipe one UTF-8 JSON object to `braindead learn`. For example, in PowerShell
 
 ```powershell
@@ -64,8 +75,17 @@ In a POSIX shell use `braindead --json learn < report.json`. Both accept
 up to 8 MiB on stdin. The MCP `learn` tool accepts the object under
 `report`. Importing a report never starts a process or evaluates its contents.
 
-The smallest success report is `{"ok":true}`. This example illustrates
-why a successful Play launch can still produce a failed test.
+For manual `learn`, the smallest success report is `{"ok":true}`.
+The [automatic workflow](workflow.md#report-inbox) in `sync` and `finish`
+also requires a recognizable Renium signal, even for an explicit
+`--report` file. Examples include boolean `until.ok`, `clientUntil.ok`,
+`untilConsole.matched`, `serverReady`, `playersReady` or `stopped`, and
+structured `consoleErrors` with a server or client entries array.
+An unrelated JSON object with an `ok` field alone cannot establish
+a playtest. Both import paths still check outcomes and failure signals.
+
+This example illustrates why a successful Play launch can still produce
+a failed test.
 
 ```json
 {
@@ -105,12 +125,15 @@ Each run writes a private `playtest` entry for this game. The summary
 includes a timestamp, outcome, fixed field labels and any inferred topics.
 Inspect it with `braindead list --scope private --kind playtest`.
 
-The analyzer checks error strings and error objects' `message` fields for
+With manual `learn` or `test`, the analyzer checks error strings and
+error objects' `message` fields for
 specific DataStore throttling, Studio API access and missing-instance
 patterns. A match adds a reusable local `global` knowledge entry from a
 fixed template. These suggestions are labeled inferred and unverified.
 Identical templates reuse the existing entry. Unknown errors create only
-the private summary.
+the private summary. Automatic imports through `sync` and `finish`
+always stay private. They create no global lessons or votes, and cannot
+satisfy a snapshot-bound regression requirement.
 
 No raw messages, arguments, script paths, screenshots, code, identifiers or
 return values are copied into memory. The original process output may still

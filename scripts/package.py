@@ -6,13 +6,13 @@ script's directory).
 
     python scripts/package.py                       # host build in target/release
     python scripts/package.py --target aarch64-apple-darwin
-    python scripts/package.py --verify-only --tag v1.0.0
+    python scripts/package.py --verify-only --tag v1.1.0
 
 Each archive contains the executable (braindead or braindead.exe), the core
 root files (renium-plugin.json, AGENTS.md, README.md, LICENSE,
-THIRD_PARTY_NOTICES.txt), and all local SVG assets (under assets/) and local
-evidence documents (under docs/evidence/ or evidence/) referenced directly or
-indirectly by README.md, including assets/astra/banner.svg.
+THIRD_PARTY_NOTICES.txt), and allowed setup guides, SVG assets (under assets/)
+and evidence documents (under docs/evidence/ or evidence/) referenced directly
+or indirectly by README.md, including assets/astra/banner.svg.
 The accompanying <archive>.sha256 file uses `sha256sum` format.
 
 Before packaging, the version in Cargo.toml must equal the top-level
@@ -54,6 +54,12 @@ CORE_DOCS = (
 )
 REQUIRED_ASSETS = (
     "assets/astra/banner.svg",
+)
+SETUP_GUIDES = (
+    "docs/hooks.md",
+    "docs/workflow.md",
+    "docs/playtest.md",
+    "docs/agent-instructions.md",
 )
 
 # Rust target triple -> (platform label in the archive name, archive format)
@@ -384,7 +390,7 @@ def _validate_archive_path(rel: str, *, context: str) -> None:
 
 
 def _is_allowed_reference_target(rel: str) -> bool:
-    if rel in CORE_DOCS:
+    if rel in CORE_DOCS or rel in SETUP_GUIDES:
         return True
     parts = rel.split("/")
     if parts[0] == "assets" and len(parts) >= 2 and rel.endswith(".svg"):
@@ -436,7 +442,8 @@ def _resolve_local_ref(source_rel: str, raw_target: str) -> str | None:
     if not _is_allowed_reference_target(norm):
         raise PackageError(
             f"{source_rel} references disallowed local path {norm!r} (from {raw_target!r}); "
-            "only core root docs, assets/**/*.svg, and docs/evidence/**/*.md (or evidence/**/*.md) may be packaged"
+            "only core root docs, approved setup guides, assets/**/*.svg, and "
+            "docs/evidence/**/*.md (or evidence/**/*.md) may be packaged"
         )
     return norm
 
@@ -667,7 +674,7 @@ def main(argv: list[str] | None = None) -> int:
             root = args.root.resolve()
             version = verify_inputs(root, args.tag)
             files = collect_package_files(root)
-            print(f"version {version} ok ({len(files)} archive files)")
+            print(f"version {version} ok ({len(files)} inputs, {len(files) + 1} archive files including executable)")
             return 0
         archive = package(args)
     except PackageError as err:

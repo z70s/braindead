@@ -139,6 +139,17 @@ def smoke(work: Path, exe: Path, platform_name: str, version: str) -> None:
         and (project / script).read_bytes() == original,
         "pre-init CLI brief failed or modified the game",
     )
+    hosts = {"codex": ".codex/hooks.json", "claude": ".claude/settings.local.json"}
+    for host, settings in hosts.items():
+        preview = json.loads(run("--root", str(project), "setup", "--host", host))
+        require(
+            preview["action"] == "preview"
+            and preview["changed"] is False
+            and preview["would_change"] is True
+            and not (project / settings).exists()
+            and not (project / ".braindead").exists(),
+            f"{host} setup preview failed or wrote files",
+        )
     init = json.loads(run("--json", "init"))
     require(
         init["ready"] is True
@@ -146,6 +157,45 @@ def smoke(work: Path, exe: Path, platform_name: str, version: str) -> None:
         and (project / ".braindead/entries").is_dir(),
         "CLI init failed",
     )
+
+    for host, settings in hosts.items():
+        setup = ("--root", str(project), "setup", "--host", host)
+        path = project / settings
+        applied = json.loads(run(*setup, "--apply"))
+        config = json.loads(path.read_bytes())
+        require(
+            applied["changed"] and applied["installed"] and applied["managed"]
+            and all(len(config["hooks"][event]) == 1 for event in ("UserPromptSubmit", "Stop")),
+            f"{host} hook setup failed",
+        )
+        snapshot = path.read_bytes()
+        status = json.loads(run(*setup, "--status"))
+        repeated = json.loads(run(*setup, "--apply"))
+        require(
+            status["status"] == "installed" and status["changed"] is False
+            and repeated["changed"] is False and path.read_bytes() == snapshot,
+            f"{host} status or repeated setup changed settings",
+        )
+        removed = json.loads(run(*setup, "--remove"))
+        remaining = json.loads(path.read_bytes()) if path.exists() else {}
+        require(
+            removed["changed"] and removed["installed"] is False
+            and not any(remaining.get("hooks", {}).get(key) for key in ("UserPromptSubmit", "Stop"))
+            and not (project / "AGENTS.md").exists() and not (project / "CLAUDE.md").exists()
+            and (project / script).read_bytes() == original,
+            f"{host} hook removal failed or setup modified unrelated files",
+        )
+
+    workflow = ("begin", "sync", "finish")
+    for step in workflow:
+        page = json.loads(run("--json", step, "--task", "package", "--path", script))
+        require(
+            page["command"] == step
+            and page["task"] == "package"
+            and isinstance(page["open"], list)
+            and (project / script).read_bytes() == original,
+            f"CLI {step} failed or changed the source",
+        )
 
     manifest = json.loads((exe.parent / "renium-plugin.json").read_text(encoding="utf-8-sig"))
     command, *args = manifest["executable"][platform_name]
@@ -156,7 +206,7 @@ def smoke(work: Path, exe: Path, platform_name: str, version: str) -> None:
         and manifest["guide"] == "AGENTS.md"
         and command == exe.name
         and args == ["plugin"]
-        and {"doctor", "brief", "onboard"} <= manifest["commands"].keys(),
+        and {"doctor", "brief", "onboard", *workflow} <= manifest["commands"].keys(),
         "invalid plugin manifest or entry point",
     )
     request = {
@@ -197,7 +247,7 @@ def main(argv: list[str] | None = None) -> None:
         dest = work / "install"
         files = install(archive, dest, exe)
         smoke(work, dest / exe, label.split("-")[0], version)
-    print(f"PASS {archive.name}: SHA256, contents ({len(files) + 1} files), notices, version, onboard, brief, init and plugin doctor")
+    print(f"PASS {archive.name}: SHA256, contents ({len(files) + 1} files), notices, version, onboard, brief, init, hook setup and removal, begin, sync, finish and plugin doctor")
 
 
 if __name__ == "__main__":

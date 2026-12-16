@@ -71,6 +71,27 @@ const REFRESH: usize = 64;
 /// Longest pause before saving that lets just-written files settle.
 const MAX_SETTLE: i64 = 250_000_000;
 
+/// A report whose write time can be restored needs a settled change time
+/// in its own right. A fine mtime cannot vouch for a coarse change clock.
+pub(crate) fn report_times_settled(modified: i64, changed: i64, before: i64) -> bool {
+    [modified, changed].into_iter().all(|time| {
+        let margin = if time % 1_000_000_000 == 0 {
+            COARSE_MARGIN
+        } else {
+            FINE_MARGIN
+        };
+        time > 0 && before.saturating_sub(time) >= margin
+    })
+}
+
+/// Windows file metadata omits ChangeTime. Reuse the handle query from
+/// the index for callers that must detect a restored last-write time.
+#[cfg(windows)]
+pub(crate) fn file_change_time(file: &File) -> Option<i64> {
+    let stamp = listing::opened(file).ok()?;
+    (stamp.changed > 0).then_some(stamp.changed)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Source {
     pub path: String,

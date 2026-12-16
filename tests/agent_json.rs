@@ -280,10 +280,66 @@ fn plugin_and_cli_agree_on_scoped_filters_and_budgeted_context() {
 }
 
 #[test]
+fn malformed_hook_arguments_are_nonblocking_only_for_hook() {
+    let game = Game::new();
+    for args in [
+        &["hook"][..],
+        &["--json", "hook", "--host", "unknown"],
+        &["--root=game", "hook", "--host", "claude", "--typo"],
+        &["--root", "game", "--json", "hook", "--host"],
+    ] {
+        let out = game.process().args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(out.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "invalid_arguments");
+    }
+    for args in [
+        &["--root", "hook", "sync", "--typo"][..],
+        &["begin", "--query", "hook", "--typo"],
+    ] {
+        let out = game.process().args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
 fn removed_dashboard_command_is_a_json_usage_error() {
     let game = Game::new();
     // --help also keeps a reintroduced command from starting a server in CI.
     game.error(&["dashboard", "--help"], "invalid_arguments");
+}
+
+#[test]
+fn setup_requires_an_explicit_host_root_and_compatible_actions() {
+    let game = Game::new();
+    for args in [
+        &["setup"][..],
+        &["setup", "--host", "other"],
+        &["setup", "--host", "codex", "--apply", "--remove"],
+        &["setup", "--host", "claude", "--apply", "--status"],
+        &["setup", "--host", "claude", "--status", "--remove"],
+        &["setup", "--host", "codex", "--status", "--agents"],
+        &["setup", "--host", "codex", "--remove", "--agents"],
+    ] {
+        game.error(args, "invalid_arguments");
+    }
+    for extra in [&[][..], &["--root", "."]] {
+        let out = game
+            .process()
+            .args(extra)
+            .args(["setup", "--host", "codex", "--apply"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        let err: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], "request_failed");
+        assert!(err["message"].as_str().unwrap().contains("absolute --root"));
+    }
+    for name in [".claude", ".codex", "AGENTS.md", "CLAUDE.md"] {
+        assert!(!game.root.path().join(name).exists());
+    }
 }
 
 #[test]

@@ -197,14 +197,18 @@ impl Evidence {
         Ok(())
     }
 
-    fn save(&self, store: &Store) -> Result<Value> {
-        let outcome = if !self.failures.is_empty() {
+    pub(crate) fn outcome(&self) -> &'static str {
+        if !self.failures.is_empty() {
             "failed"
         } else if self.passed {
             "passed"
         } else {
             "inconclusive"
-        };
+        }
+    }
+
+    fn details(&self) -> String {
+        let outcome = self.outcome();
         let fields = self.failures.iter().copied().collect::<Vec<_>>().join(", ");
         let mut details = if outcome == "inconclusive" {
             "No usable JSON outcome was available.".to_owned()
@@ -216,19 +220,51 @@ impl Evidence {
         for (topic, _) in &self.lessons {
             details.push_str(&format!(" Possible cause: {topic}."));
         }
-        // Keep separate runs distinct even when Store deduplicates identical notes.
-        let instant = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
-        let summary = store.write(
+        details
+    }
+
+    /// Write only the private playtest summary. Inferred causes stay in its
+    /// text; nothing reaches global or project memory.
+    fn write_summary(&self, store: &Store, prefix: &str) -> Result<Value> {
+        let outcome = self.outcome();
+        store.write(
             &Args {
                 kind: Some("playtest".into()),
                 scope: Some("private".into()),
                 title: Some(format!("Renium playtest {outcome}")),
-                text: Some(format!("Recorded {instant}. {details}")),
+                text: Some(format!("{prefix} {}", self.details())),
                 tags: Some(format!("renium,playtest,{outcome}")),
                 ..Default::default()
             },
             false,
-        )?;
+        )
+    }
+
+    /// Private-only record for automatic report imports. Never writes global
+    /// lessons, votes or baselines. `key` is a content digest of the report,
+    /// so the summary text is deterministic: a retry after an interrupted
+    /// import reuses the existing note through Store deduplication instead of
+    /// creating a second one.
+    pub(crate) fn save_private(&self, store: &Store, key: &str) -> Result<Value> {
+        ensure!(
+            store.ready(),
+            "Run braindead init before importing playtests"
+        );
+        ensure!(
+            (16..=64).contains(&key.len())
+                && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "Invalid playtest report key"
+        );
+        let outcome = self.outcome();
+        let summary = self.write_summary(store, &format!("Imported report {}.", &key[..16]))?;
+        Ok(json!({"outcome":outcome,"summary":summary,"lessons":[]}))
+    }
+
+    fn save(&self, store: &Store) -> Result<Value> {
+        let outcome = self.outcome();
+        // Keep separate runs distinct even when Store deduplicates identical notes.
+        let instant = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+        let summary = self.write_summary(store, &format!("Recorded {instant}."))?;
         let mut lessons = Vec::new();
         for (title, advice) in &self.lessons {
             lessons.push(store.write(
@@ -435,5 +471,54 @@ mod tests {
             assert!(evidence.verification_check().is_err());
         }
         assert!(Evidence::default().verification_check().is_err());
+    }
+
+    fn template_error() -> Value {
+        json!({"ok":false,"error":"DataStore request throttled: queue is full"})
+    }
+
+    #[test]
+    fn manual_learn_still_records_global_lessons() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let home = tempfile::tempdir()?;
+        let store = Store::open_in(root.path(), true, Some(home.path().to_owned()))?;
+        let saved = learn(&store, template_error())?;
+        assert_eq!(saved["outcome"], "failed");
+        assert_eq!(saved["lessons"].as_array().map(Vec::len), Some(1));
+        assert_eq!(store.all(Some("global"))?.0.len(), 1);
+        assert_eq!(store.all(Some("private"))?.0.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn private_save_never_writes_global_or_project_notes() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let home = tempfile::tempdir()?;
+        let store = Store::open_in(root.path(), true, Some(home.path().to_owned()))?;
+        let evidence = Evidence::analyze(&template_error())?;
+        assert!(!evidence.lessons.is_empty());
+        let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let first = evidence.save_private(&store, key)?;
+        assert_eq!(first["outcome"], "failed");
+        assert_eq!(first["lessons"], json!([]));
+        assert!(store.all(Some("global"))?.0.is_empty());
+        assert!(store.all(Some("project"))?.0.is_empty());
+        let (private, _) = store.all(Some("private"))?;
+        assert_eq!(private.len(), 1);
+        assert!(
+            private[0]
+                .text
+                .contains("Possible cause: DataStore request budget.")
+        );
+        assert!(!private[0].text.contains("queue is full"));
+
+        // A retry with the same report key reuses the note.
+        let again = evidence.save_private(&store, key)?;
+        assert_eq!(again["summary"]["id"], first["summary"]["id"]);
+        assert_eq!(store.all(Some("private"))?.0.len(), 1);
+
+        assert!(evidence.save_private(&store, "not-a-key").is_err());
+        assert!(evidence.save_private(&store, "ABCDEF0123456789").is_err());
+        Ok(())
     }
 }

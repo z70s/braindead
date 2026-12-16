@@ -139,6 +139,8 @@ class PackageDiscoveryTest(unittest.TestCase):
         self.assertRegex(version, package.SEMVER)
         for core in package.CORE_DOCS:
             self.assertIn(core, files)
+        for guide in package.SETUP_GUIDES:
+            self.assertIn(guide, files, "The offline setup guides must be reachable from README.md")
         self.assertIn("assets/astra/banner.svg", files)
         self.assertGreater(len(files), 7)
         for extraneous in (
@@ -171,6 +173,22 @@ class PackageDiscoveryTest(unittest.TestCase):
                     f"{evidence_dir}/supplement.md",
                 )
                 self.assertEqual(files, expected)
+
+    def test_only_linked_approved_setup_guides_are_included(self) -> None:
+        repo = make_synthetic_repo(
+            self.work / "local-guides",
+            readme='![banner](assets/astra/banner.svg)\n[Install](docs/hooks.md#install)\n',
+        )
+        write_file(repo / "docs/hooks.md", "[Workflow](workflow.md)\n")
+        write_file(repo / "docs/workflow.md", "[Install](hooks.md)\n")
+        write_file(repo / "docs/playtest.md", "# Playtests\n")
+        files = package.collect_package_files(repo)
+        self.assertIn("docs/hooks.md", files)
+        self.assertIn("docs/workflow.md", files)
+        self.assertNotIn("docs/playtest.md", files)
+        write_file(repo / "docs/hooks.md", "[Other](releasing.md)\n")
+        with self.assertRaisesRegex(package.PackageError, "disallowed local path"):
+            package.collect_package_files(repo)
 
     def test_requires_banner_svg_reference(self) -> None:
         repo = make_synthetic_repo(

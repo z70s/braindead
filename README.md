@@ -10,9 +10,33 @@ You left the fix in a Luau module and the reason in a note. **braindead** gives 
 
 <h2><picture><source media="(prefers-color-scheme: dark)" srcset="assets/astra/section-02-dark.svg"><img src="assets/astra/section-02.svg" width="100%" alt="Give it a project."></picture></h2>
 
-[Download the CLI](https://github.com/z70s/braindead/releases). Open the root of one Roblox game. The ferry is optional.
+### Set up automatic task checks in one game
 
-**Just looking?** In 1.0, try a brief before `init` in a game with a valid Rojo project file (such as `default.project.json`) or `renium.project.jsonc`. Replace `ferry refunds` with a topic from your game.
+[Download Braindead 1.1.0](https://github.com/z70s/braindead/releases/tag/v1.1.0). Verify the archive against `SHA256SUMS`, then extract the whole folder outside the game. Use the **standalone CLI** for setup. Check that `braindead --version` prints `braindead 1.1.0`.
+
+Choose the exact game folder and get permission to initialize it, update its agent instructions and install local hooks. Replace the path below with its absolute path. For Claude Code 2.1.139 or later, substitute `--host claude`.
+
+```sh
+braindead --root "/absolute/path/to/your/game" setup --host codex --apply --agents
+```
+
+In PowerShell from the extracted folder, use `.\braindead.exe` and a path such as `"C:\Games\Harbor"`. On macOS or Linux, use `./braindead` from that folder. Omit `--apply` to preview. Omit `--agents` to leave the [agent instructions](docs/agent-instructions.md) alone.
+
+Reload your host in the game. Review project trust and hook permissions yourself. In Codex, approve the hooks separately in `/hooks` if you trust them. After a prompt and a stop, replace `--apply --agents` with `--status`. Look for `status: "installed"` for configuration and `activity.observed: true` for successful calls to both handlers. See the [offline setup guide](docs/hooks.md) for Windows, conflicts, upgrades and removal.
+
+With hooks enabled, a prompt can bring in relevant project references. When the agent tries to stop, Braindead checks changes, stale notes and test evidence. New or changed open checks can prompt one follow-up. Unchanged checks produce a warning. Hooks never launch Studio or run tests.
+
+Without hooks, your agent can use the same [task workflow](docs/workflow.md) over CLI, MCP or Renium. Keep the task ID across calls. Use `sync` for interim checks, a [playtest report](docs/playtest.md) or a confirmed decision. `finish` includes the final sync. From the initialized game folder, try
+
+```sh
+braindead begin --query "ferry refunds" --task ferry-fix
+# Make the authorized changes, then check the result.
+braindead finish --task ferry-fix
+```
+
+### First look at a game
+
+**Just looking?** Try a brief before `init` in a game with a valid Rojo project file (such as `default.project.json`) or `renium.project.jsonc`. Replace `ferry refunds` with a topic from your game.
 
 ```sh
 braindead brief --query "ferry refunds"
@@ -37,7 +61,9 @@ Open [Releases](https://github.com/z70s/braindead/releases) and choose the ZIP f
 
 To build this checkout with Rust 1.90 or later, run `cargo build --release --locked` and add `target/release` to `PATH`.
 
-Keep your existing game roots and Braindead home when upgrading. Run the following in each game on first setup and after upgrades if you want [managed instructions](https://github.com/z70s/braindead/blob/main/docs/agent-instructions.md).
+Keep your existing game roots and Braindead home when upgrading. From the new folder, rerun the setup command above for each game and host you manage, especially if the executable path changed. Reload the host, review the hooks and [check activity](docs/hooks.md#check-the-installation). Use `--remove` in place of `--apply --agents` to remove the managed hooks.
+
+For [managed instructions](docs/agent-instructions.md) without hooks, run the following in each game on first setup and after upgrades.
 
 ```sh
 braindead init --agents
@@ -52,7 +78,7 @@ Use `init --agents` in place of plain `init` to install or refresh the managed b
 <details>
 <summary><strong>Connect your agent.</strong> CLI, MCP and Renium</summary>
 
-Pick one interface and keep it pointed at the same game root. Start each task with one `brief`. Memory lookup, Luau analysis and Obsidian imports work offline without Studio. A connected agent may send retrieved content to its model provider.
+Pick one interface and keep it pointed at the same game root. On 1.0.0, start with one `brief`. In an initialized game on 1.1.0, use the automatic or explicit `begin` result. Memory lookup, Luau analysis and Obsidian imports work offline without Studio. A connected agent may send retrieved content to its model provider.
 
 ### CLI and JSON
 
@@ -158,7 +184,9 @@ Pass the `updated` value from `get` to `update --revision`. On `revision_conflic
 </details>
 
 <details>
-<summary><strong>Show me the receipts.</strong> Equal search steps in a 5,000-module game</summary>
+<summary><strong>Show me the receipts.</strong> Historical 1.0.0 benchmark in a 5,000-module game</summary>
+
+These results measure the 1.0.0 candidate's `brief` workflow. The 1.1.0 task checks and hooks were outside this study.
 
 **Both workflows passed 6/6 on the first try.** Mean time to a passing Lune test was **13.039 s with plain text and 12.893 s with braindead**. Six pairs across two synthetic tasks are too few to establish a speed advantage. Mean visible tokens per successful repair rose from **872.33 to 1,027.17 (+17.75%)**.
 

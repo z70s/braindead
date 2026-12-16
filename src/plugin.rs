@@ -123,6 +123,17 @@ mod tests {
     }
 
     #[test]
+    fn workflow_commands_reject_unexpected_arguments_before_dispatch() {
+        for (command, field) in [("begin", "data"), ("sync", "query"), ("finish", "root")] {
+            let mut input: Value = serde_json::from_str(&request(1, command)).unwrap();
+            input["arguments"][field] = json!("unexpected");
+            let result = receive(input.to_string().as_bytes());
+            assert!(result.err().unwrap().to_string().contains(field));
+        }
+        assert!(receive(request(1, "hook").as_bytes()).is_err());
+    }
+
+    #[test]
     fn rejects_unsupported_protocol_and_commands_outside_manifest() {
         assert!(receive(request(2, "context").as_bytes()).is_err());
         assert!(receive(request(1, "delete").as_bytes()).is_err());

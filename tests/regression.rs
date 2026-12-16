@@ -267,6 +267,47 @@ fn full_pass_uses_the_fixed_renium_form_and_accepts_the_baseline() {
 }
 
 #[test]
+fn finish_requires_current_regression_evidence_and_never_launches_a_check() {
+    let g = Game::new();
+    g.default_tests(&[]);
+    let source = g.root().join("src/C.luau");
+    ok(g.cmd("begin"));
+    write(&g.root(), "src/C.luau", "return 3");
+    let pending = ok(g.cmd("finish"));
+    assert_eq!(pending["complete"], false, "{pending}");
+    assert!(g.calls().is_empty());
+
+    let failed = g.run(&[("AChainPassed", "fail")], None);
+    assert_eq!(failed["accepted"], false);
+    let blocked = ok(g.cmd("finish"));
+    assert_eq!(blocked["tests"]["status"], "failed", "{blocked}");
+    assert_eq!(blocked["complete"], false);
+
+    let run = g.run(&[], None);
+    assert_eq!(run["accepted"], true, "{run}");
+    let done = ok(g.cmd("finish"));
+    assert_eq!(done["tests"]["snapshot"], run["digest"], "{done}");
+    assert_eq!(done["tests"]["status"], "passed", "{done}");
+    assert_eq!(done["complete"], true, "{done}");
+
+    // Same size and modification time. A warm lookup still needs fresh bytes.
+    let stamp = source.metadata().unwrap().modified().unwrap();
+    write(&g.root(), "src/C.luau", "return 4");
+    std::fs::File::options()
+        .write(true)
+        .open(&source)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    let reopened = ok(g.cmd("finish"));
+    assert_eq!(reopened["changes"]["total"], 1, "{reopened}");
+    assert_ne!(reopened["tests"]["snapshot"], run["digest"]);
+    assert_ne!(reopened["tests"]["status"], "passed");
+    assert_eq!(reopened["complete"], false);
+    assert_eq!(g.calls().len(), 4);
+}
+
+#[test]
 fn changes_select_dependants_and_only_those_are_launched() {
     let g = Game::new();
     g.default_tests(&[]);

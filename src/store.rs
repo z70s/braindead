@@ -22,6 +22,7 @@ pub const KINDS: [&str; 7] = [
 ];
 const MAX_FILE: u64 = 128 * 1024;
 const MAX_LINKS: usize = 32;
+pub(crate) const PROJECT_IGNORE: &[u8] = b".lock\n.tmp*\n/reports/\n";
 
 fn zero(count: &u32) -> bool {
     *count == 0
@@ -407,7 +408,7 @@ impl Store {
                     .write(true)
                     .create_new(true)
                     .open(ignore)?
-                    .write_all(b".lock\n.tmp*\n")?;
+                    .write_all(PROJECT_IGNORE)?;
             }
             fs::create_dir_all(shared.join("entries"))?;
         }
@@ -417,15 +418,33 @@ impl Store {
             local,
             ready,
         };
-        for &scope in store.scopes() {
-            let dir = store.dir(scope)?;
+        store.check_layout()?;
+        Ok(store)
+    }
+
+    fn check_layout(&self) -> Result<()> {
+        for &scope in self.scopes() {
+            let dir = self.dir(scope)?;
             ensure!(
-                !ready || !store.root.starts_with(&dir),
+                !self.ready || !self.root.starts_with(&dir),
                 "Keep projects outside memory storage"
             );
             check_dir(&dir)?;
         }
-        Ok(store)
+        Ok(())
+    }
+
+    /// Validate the prospective initialized layout without creating memory,
+    /// lock files, or a store that a caller could accidentally use for writes.
+    pub(crate) fn check_setup(root: &Path) -> Result<()> {
+        let mut store = Self::open(root, false)?;
+        ensure!(
+            root.is_absolute() && root.canonicalize()? == store.root,
+            "Select the exact game root for setup"
+        );
+        crate::onboard::check_setup_root(&store)?;
+        store.ready = true;
+        store.check_layout()
     }
 
     pub fn ready(&self) -> bool {
@@ -440,7 +459,10 @@ impl Store {
     pub fn auxiliary(&self, purpose: &str) -> Result<PathBuf> {
         ensure!(self.ready, "Run braindead init before indexing this game");
         ensure!(
-            matches!(purpose, "index" | "runtime" | "regression"),
+            matches!(
+                purpose,
+                "index" | "runtime" | "regression" | "workflow" | "reports"
+            ),
             "Invalid storage area"
         );
         let project = blake3::hash(self.root.as_os_str().as_encoded_bytes());

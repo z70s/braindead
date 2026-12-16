@@ -122,6 +122,59 @@ function Test-ReniumOnboard {
     Write-Output 'Passed private Roblox discovery, scoped maintenance and CLI parity through Renium.'
 }
 
+function Test-ReniumWorkflow {
+    $game = Join-Path $sandbox 'Freight Workflow'
+    $null = Invoke-SmokeCommand $rbx @('init', $game)
+    $null = Invoke-LibraryCommand @('init') -Game $game -Write
+    $file = 'Ledger.luau'
+    $path = Join-Path $game $file
+    [IO.File]::WriteAllText($path, "return { fee = 7 }`n")
+    $options = @('--task', 'freight:42', '--path', $file, '--budget', '4000')
+    $start = Invoke-LibraryCommand (@('begin', '--query', 'Ledger') + $options) -Game $game -Write
+    if ($start.task -ne 'freight:42' -or $start.changes.total -ne 0 -or $null -eq $start.brief) {
+        throw 'Renium did not start a focused task.'
+    }
+    Invoke-LibraryCommand @('begin', '--task', '../outside') -Game $game -Reject
+    Invoke-LibraryCommand @('finish', '--budget', '127') -Game $game -Reject
+    $data = @{ confirmed = $true; title = 'Freight fee'; text = 'Bill each shipment once.'; path = $file }
+    $sync = Invoke-LibraryCommand (@('sync') + $options) -Data $data -Game $game -Write
+    if ($sync.decision.scope -ne 'private' -or $sync.decision.status -ne 'created') {
+        throw 'Renium failed to save a private decision.'
+    }
+    [IO.File]::WriteAllText($path, "return { fee = 8 }`n")
+    $hash = (Get-FileHash -LiteralPath $path).Hash
+    $stale = Invoke-LibraryCommand (@('sync') + $options) -Game $game -Write
+    if ($stale.changes.total -ne 1 -or $stale.stale.items[0].id -ne $sync.decision.id) {
+        throw 'Renium missed the changed source or stale decision.'
+    }
+    $report = 'test report.json'
+    [IO.File]::WriteAllText((Join-Path $game $report), '{"ok":true,"until":{"ok":true},"stopped":true}')
+    $review = @{ confirmed = $true; id = $sync.decision.id; revision = $sync.decision.revision; path = $file }
+    $done = Invoke-LibraryCommand (@('finish', '--report', $report) + $options) -Data $review -Game $game -Write
+    if ($done.complete -or $done.stale.total -ne 0 -or $done.reports.imported -ne 1 -or
+        ($hash -ne (Get-FileHash -LiteralPath $path).Hash)) {
+        throw 'Renium failed the evidence check or changed a source.'
+    }
+    # Repeat on both transports after the mutation. A supplied report alone
+    # cannot prove test coverage for a changed file.
+    $repeat = Invoke-LibraryCommand (@('finish', '--report', $report) + $options) -Game $game
+    if ($repeat.reports.duplicates -ne 1 -or $repeat.complete) {
+        throw 'CLI and Renium must share a private task and deduplicate its reports.'
+    }
+    [IO.File]::WriteAllText((Join-Path $game $report), '{"ok":false,"until":{"ok":false}}')
+    $failure = Invoke-LibraryCommand (@('sync', '--report', $report) + $options) -Game $game -Write
+    if ($failure.reports.explicit.status -ne 'failed' -or 'playtest_failed' -notin $failure.open) {
+        throw 'Renium missed an explicit failure.'
+    }
+    $ack = @{ confirmed = $true; reviewed_failure = $failure.reports.explicit.id }
+    $acknowledged = Invoke-LibraryCommand (@('finish') + $options) -Data $ack -Game $game -Write
+    if ($acknowledged.complete -or 'playtest_failed' -in $acknowledged.open -or
+        $acknowledged.tests.status -eq 'passed') {
+        throw 'Reviewing a failure cannot stand in for source-bound tests.'
+    }
+    Write-Output 'Passed task continuity, report handling and private decision review through Renium.'
+}
+
 function Test-ReniumLibrary {
     # Two synthetic 4x4 RGB PNGs. No external files or image services.
     $blue = Join-Path $first 'blue tile.png'
@@ -466,6 +519,9 @@ try {
         }
         if ([version]($manifest.version -split '-')[0] -ge [version]'1.0.0') {
             Test-ReniumOnboard
+        }
+        if ([version]($manifest.version -split '-')[0] -ge [version]'1.1.0') {
+            Test-ReniumWorkflow
         }
     } finally {
         Pop-Location

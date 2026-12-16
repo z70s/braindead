@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.1.0
+
+[Release notes](docs/releases/1.1.0.md) · [Downloads](https://github.com/z70s/braindead/releases/tag/v1.1.0)
+
+- The standalone CLI adds [local hook setup](docs/hooks.md) for Codex
+  and Claude Code. Preview by default, then use `--apply` to initialize
+  one selected game and merge the hooks. Setup checks Git privacy and
+  keeps project settings separate from global host profiles. Project
+  trust and hook approval stay with the user.
+- `setup --status` distinguishes the installed configuration from private
+  observations of hook calls and their open counts. Rerun setup from
+  the new executable after upgrading. `--remove` leaves game storage,
+  guide files and Git exclusions in place. The lower-level
+  `hook --setup` only prints settings.
+- The CLI, MCP server and Renium plugin add [task checks](docs/workflow.md).
+  `begin` returns a focused brief and captures a private baseline.
+  `sync` checks changes, stale links and test evidence. `finish` includes
+  those checks and lists open findings. Fresh baselines and final
+  checks verify script contents. Concurrent tasks keep separate baselines.
+- The `UserPromptSubmit` and `Stop` hooks call `begin` and `finish`.
+  New or changed open codes can request one follow-up. Unchanged codes
+  produce a warning. A private `previous` advisory keeps earlier findings
+  separate from the current verdict. Hooks never start Studio or run tests.
+- `sync` and `finish` accept one explicitly confirmed decision in `data`.
+  New decisions are private. Revalidate a linked decision with its ID,
+  current revision and reviewed path to preserve its scope and links.
+- Both commands deduplicate [Renium reports](docs/playtest.md) from
+  `.braindead/reports/*.json` and an optional project-relative `report`
+  file. They save private summaries. Explicit failures follow their task.
+  New inbox failures warn tasks already open in the game. Imported passes
+  cannot clear earlier failures or satisfy regression requirements.
+- Release archives include four offline guides. `setup --apply --agents`
+  and `init --agents` refresh recognized guide blocks from earlier
+  releases and preserve custom edits. The Luau index stays on schema 5
+  and can reuse the 1.0.0 cache. See the [upgrade checks](docs/releasing.md).
+
 ## 1.0.0
 
 - New `onboard` command for existing Roblox games with the actions

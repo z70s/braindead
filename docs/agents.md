@@ -2,30 +2,65 @@
 
 ## Setup and upgrades
 
-Run `braindead --root GAME init --agents` once per game and after upgrades.
-It creates project storage and installs the [startup instructions](agent-instructions.md)
+For [automatic checks](hooks.md) use the standalone CLI in a game the
+owner selected. Replace `GAME` with its absolute path and choose
+`--host codex` or `--host claude`. With permission to initialize the game,
+install local hooks and update its guides, run
+`braindead --root GAME setup --host codex --apply --agents`. Omit
+`--apply` to preview. After upgrades, run it again from the new executable.
+Leave host trust and hook approvals to the user. Replace
+`--apply --agents` with `--status` to check configuration and observed calls.
+
+For guides alone, with user approval, run `braindead --root GAME init --agents`
+once per game and after upgrades to install or refresh the [startup instructions](agent-instructions.md)
 in `AGENTS.md` and `CLAUDE.md`. Only recognized, unmodified blocks between
 `<!-- braindead:memory -->` and `<!-- /braindead:memory -->` are replaced.
-Keep team rules outside the markers. Use `init` alone to skip guide changes.
+Keep team rules outside the markers. Customized blocks are left untouched.
+Use `init` alone to skip guide changes. Only the standalone CLI supports
+`init --agents`. MCP has no `init` tool.
 
-Before initialization, `brief` can retrieve global notes and provide
-private, untrusted discovery hints for an unambiguous Roblox game.
-If `onboard.select_root` is true, select the intended game before
-continuing. Use `onboard --action preview` to check what an import would
-cover. Never import an unfamiliar repository automatically. See
+Before initialization or on versions before 1.1.0, use `brief` and `onboard`.
+Before `init`, `brief` can retrieve global notes and provide private,
+untrusted discovery hints for an unambiguous Roblox game. If
+`onboard.select_root` is true, select the intended game before continuing.
+Use `onboard --action preview` to check what an import would cover. Never
+import an unfamiliar repository automatically. See
 [private onboarding](onboarding.md) for permissions and refresh behavior.
 
 ## Start with one request
 
-Pick one interface. For the CLI or Renium, use one of these commands.
+Pick one interface (standalone CLI, Renium plugin, or MCP). For MCP, launch
+`braindead --root GAME mcp` over stdio and pass the tool name and typed
+arguments to `tools/call`.
+
+If this prompt already includes `Braindead begin task=hook-…`, the hook took
+the initial snapshot. Use that task ID for any explicit checks. Follow its
+project references directly and skip a duplicate `begin` or `brief`.
+
+Otherwise, in an initialized game on 1.1.0+, start once at the intended
+game root with `begin` and a concrete task query.
+Pass a stable `task` ID so concurrent tasks keep separate baselines, and add
+`path` or `budget` when needed. `begin` returns a focused brief and snapshots
+the game privately through the local Luau index.
+
+```sh
+braindead --root GAME --json begin --query "parcel pricing" --task pricing-fix --path src/server/Pricing.luau --budget 900
+rbx --project renium.project.jsonc --output-mode json braindead begin --query "parcel pricing" --task pricing-fix --path src/server/Pricing.luau --budget 900
+```
+
+```json
+{"name":"begin","arguments":{"query":"parcel pricing","task":"pricing-fix","path":"src/server/Pricing.luau","budget":900}}
+```
+
+Reuse the same `task` ID for `sync` and `finish`.
+
+Before `init`, on older versions without `begin`/`sync`/`finish`, or when you
+explicitly need `--detail full` or design resolution, call `brief` directly.
 
 ```sh
 braindead --root GAME --json brief --query "parcel pricing" --budget 900
 rbx --project renium.project.jsonc --output-mode json braindead brief --query "parcel pricing" --budget 900
 ```
-
-For MCP, launch `braindead --root GAME mcp` over stdio. Pass the tool name
-and typed arguments to `tools/call`.
 
 ```json
 {"name":"brief","arguments":{"query":"parcel pricing","budget":900}}
@@ -37,7 +72,7 @@ estimates. If `partial` is true, follow a `next` hint only when you need
 more evidence. Use `context`
 for handoffs. Adding `--budget` to `context` requests a brief.
 
-When a clear task matches verified local rules, `brief` can return
+When a clear task matches verified local rules, a standalone `brief` can return
 `mode: "memory"` and `partial: true`. The linked files were checked
 directly. Project-wide code, graph and runtime analysis was deferred.
 This applies with or without a previous index. Use the evidence already
@@ -59,11 +94,83 @@ Look for `path`, `line` and `symbol` directly on a note as well as in
 around the match. Widen the search when the evidence is incomplete or
 stale. Skip known memory IDs on a new request with `--known ID1,ID2`.
 When the task already names a project file, pass `--path FILE` to
-`brief` to prioritize its linked notes.
+`begin` or `brief` to prioritize its linked notes.
 
 In [multi-file repair trials](../benchmarks/agents/RESULTS.md), focused
 reads reduced the cost of the workflow that started with `brief`. Local
 search with access to the same notes still used fewer tokens overall.
+
+## Sync changes, decisions and reports
+
+Call `sync` with the same `task` ID when you need an interim check, want to
+record a confirmed decision or have an additional report. Optional fields
+are `path`, `budget`, `report` and `data`. Skip a routine `sync` right before
+`finish`, which performs the same checks. Both commands use the local Luau
+index to track added, modified and removed scripts without editing game files.
+They flag stale or missing linked sources and ingest Renium JSON reports
+from `.braindead/reports/*.json` plus one optional project-relative JSON file
+in `report`. Neither command runs tests or starts Studio.
+
+New games get `/reports/` in `.braindead/.gitignore`. Initialization
+preserves an existing ignore file. Before using the inbox in an older
+game, verify that Git ignores `.braindead/reports/` and no reports are
+already tracked. Alternatively, pass a private, ignored project file via
+`report`. Keep raw reports out of version control.
+
+```sh
+braindead --root GAME --json sync --task pricing-fix --report reports/shop.json
+rbx --project renium.project.jsonc --output-mode json braindead sync --task pricing-fix --report reports/shop.json
+```
+
+```json
+{"name":"sync","arguments":{"task":"pricing-fix","report":"reports/shop.json"}}
+```
+
+Record a decision **only** after the user explicitly confirms it, by passing
+one JSON object in `data` (a JSON string on CLI/Renium, or an object on MCP).
+Never auto-confirm, and never treat a changed file as confirmation.
+
+For a **new private decision**, include `title` and `text`. The `path` is optional.
+
+```json
+{"name":"sync","arguments":{"task":"pricing-fix","data":{"confirmed":true,"title":"Server owns parcel prices","text":"Calculate checkout totals only on the server.","path":"src/server/Pricing.luau"}}}
+```
+
+To **revalidate an existing decision**, supply the current `revision`
+and the reviewed `path` to refresh its file fingerprint. Updating `text`
+or `title` is optional. The decision retains its scope and links.
+
+```json
+{"name":"sync","arguments":{"task":"pricing-fix","data":{"confirmed":true,"id":"p-0000000000000f1c","revision":"2026-12-15T01:00:00Z","path":"src/server/Pricing.luau","text":"Verified rounded total."}}}
+```
+
+## Finish before concluding
+
+With a working hook pair, let Stop run `finish`. On a continuation,
+resolve or disclose the listed checks and let Stop recheck. If you need
+to submit a decision or a separate report, use `sync` before stopping.
+
+Without hooks or after a missed Stop event, call `finish` with the same
+`task` ID before wrapping up. Optional fields are `path`, `budget`,
+`report` and `data`. The command rechecks indexed changes,
+reads `.braindead/reports/*.json` and any optional project-relative `report`
+file, accepts the same explicit `data` object if recording one final
+confirmed decision, and reports remaining work, stale decisions and test
+evidence.
+
+```sh
+braindead --root GAME --json finish --task pricing-fix
+rbx --project renium.project.jsonc --output-mode json braindead finish --task pricing-fix
+```
+
+```json
+{"name":"finish","arguments":{"task":"pricing-fix"}}
+```
+
+Check `complete` and the `open` codes. Resolve outstanding items and
+recheck, or describe the remaining findings and limits to the user.
+`partial` can also mean a budget trimmed the details. Never invent passes,
+infer a pass from an imported report or auto-confirm a decision.
 
 ## Retrieve missing evidence
 
@@ -139,6 +246,12 @@ Read `get --id ID` before editing. Use its exact `updated` value or the
 Resend `--path FILE` only after rechecking the file. On `revision_conflict`,
 reread and reconcile before retrying. Link notes within one scope.
 
+When recording a user-confirmed decision via `sync` (or `finish`) `data`,
+new decisions always stay `private` to the current game. Revalidating an
+existing decision by `id` preserves its current scope and links, requires
+the current `revision` and the reviewed `path`, and rejects unconfirmed
+input, `global` IDs, secrets and chat transcripts.
+
 ## Migrating from the dashboard
 
 After 0.6.0 the local HTTP server and its private URLs are gone. Use the
@@ -190,7 +303,10 @@ An empty selection returns exit 0 with `passed: null`, `accepted: false`
 and `accept: "no_tests"`. No run record is created.
 
 For authorized [playtests](playtest.md), `braindead test -- FLAGS` forwards
-Renium output. Import reports with `learn` or [traces](runtime.md) with
-`trace` via CLI stdin or MCP `report`. Inspect private `results` and
-`timeline` evidence. Never infer a pass from an import. Vote only on
-observed outcomes.
+Renium output. `sync` and `finish` automatically read new Renium JSON
+reports from `.braindead/reports/*.json` plus an optional single
+project-relative JSON file passed via `report` without launching tests or
+Studio. You can also import reports directly with `learn` or
+[traces](runtime.md) with `trace` via CLI stdin or MCP `report`. Inspect
+private `results` and `timeline` evidence. Never infer a pass from an
+import. Vote only on observed outcomes.

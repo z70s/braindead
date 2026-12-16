@@ -37,6 +37,23 @@ impl Workspace {
 }
 
 #[test]
+fn new_games_ignore_local_reports_and_existing_ignore_files_are_preserved() {
+    let workspace = Workspace::new();
+    let game = workspace.game("Reports");
+    workspace.cli(&game, &["init"]);
+    let ignore = game.join(".braindead/.gitignore");
+    assert_eq!(
+        fs::read_to_string(&ignore).unwrap(),
+        ".lock\n.tmp*\n/reports/\n"
+    );
+    assert!(!game.join(".braindead/reports").exists());
+    let custom = ".lock\r\n# Team rules\r\n";
+    fs::write(&ignore, custom).unwrap();
+    workspace.cli(&game, &["init"]);
+    assert_eq!(fs::read_to_string(&ignore).unwrap(), custom);
+}
+
+#[test]
 fn agent_setup_preserves_renium_instructions_and_appends_once() {
     let workspace = Workspace::new();
     let game = workspace.game("First Game");
@@ -50,8 +67,11 @@ fn agent_setup_preserves_renium_instructions_and_appends_once() {
         .each_ref()
         .map(|file| fs::read_to_string(file).unwrap());
     workspace.cli(&game, &["init", "--agents"]);
+    let template = include_str!("../docs/agent-instructions.md").trim();
+    assert!(include_str!("../AGENTS.md").contains(template));
     for (guide, text) in guides.iter().zip(first) {
         assert!(text.starts_with(original));
+        assert!(text.trim_end().ends_with(template));
         assert_eq!(text.matches("<!-- braindead:memory -->").count(), 1);
         assert_eq!(fs::read_to_string(guide).unwrap(), text);
     }
@@ -69,6 +89,7 @@ fn upgrades_original_agent_block_and_preserves_custom_guides() {
         include_str!("fixtures/agent-v060.md"),
         include_str!("fixtures/agent-v070.md"),
         include_str!("fixtures/agent-v090.md"),
+        include_str!("fixtures/agent-v100.md"),
     ] {
         let game = workspace.game(&format!("Upgrade-{}", old.len()));
         let customized = old.replace("Braindead memory", "Personal notes");

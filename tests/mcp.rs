@@ -9,6 +9,120 @@ use std::{
 use serde_json::{Value, json};
 
 #[test]
+fn workflow_continues_across_stdio_and_cli_without_revalidating_implicitly() {
+    let game = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let file = "FreightLedger.luau";
+    let source = game.path().join(file);
+    std::fs::write(&source, "return { fee = 7 }\n").unwrap();
+    let task = "freight:42";
+    let cli = |name, args: &[&str]| {
+        let out = command(game.path(), home.path(), name)
+            .args(["--json", "--task", task, "--budget", "4000"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    run_server(game.path(), home.path(), false, |call| {
+        let before = content(call, "begin", json!({"task":task}));
+        assert_eq!(before, cli("begin", &[]));
+        assert_eq!(before["complete"], false);
+        assert!(!game.path().join(".braindead").exists());
+    });
+    with_server(game.path(), home.path(), true, |call| {
+        let args = json!({"task":task,"path":file,"budget":4000});
+        let mut start = args.clone();
+        start["query"] = json!("freight");
+        let initial = content(call, "begin", start);
+        assert_eq!(initial["task"], task);
+        assert!(initial["brief"].is_object());
+        assert_eq!(initial["changes"]["total"], 0);
+
+        for (command, invalid) in [
+            ("begin", json!({"task":"../game"})),
+            ("sync", json!({"budget":127})),
+            ("finish", json!({"path":"../outside"})),
+            (
+                "sync",
+                json!({"data":{"confirmed":false,"title":"Rejected","text":"Unconfirmed."}}),
+            ),
+        ] {
+            let failure = call(command, invalid);
+            assert_eq!(failure["isError"], true, "{failure}");
+            assert_eq!(failure["structuredContent"]["code"], "request_failed");
+        }
+
+        let mut save = args.clone();
+        save["data"] = json!({"confirmed":true, "title":"Freight fee",
+            "text":"Charge one fee per shipment.", "path":file});
+        let synced = content(call, "sync", save);
+        let decision = &synced["decision"];
+        assert_eq!(decision["scope"], "private", "{synced}");
+        let id = decision["id"].as_str().unwrap();
+        std::fs::write(&source, "return { fee = 8 }\n").unwrap();
+        let changed = cli("sync", &["--path", file]);
+        assert_eq!(changed["stale"]["items"][0]["id"], id);
+        assert_eq!(changed, content(call, "sync", args.clone()));
+
+        let mut check = args.clone();
+        check["data"] = json!({"confirmed":true,"id":id,"revision":"old","path":file});
+        let failed = call("finish", check.clone());
+        assert_eq!(failed["structuredContent"]["code"], "revision_conflict");
+        check["data"]["revision"] = decision["revision"].clone();
+        let reviewed = content(call, "finish", check);
+        assert_eq!(reviewed["decision"]["id"], id);
+        assert_eq!(reviewed["stale"]["total"], 0);
+        assert_eq!(reviewed["complete"], false, "Missing test evidence");
+        let result = cli("finish", &["--path", file]);
+        assert_eq!(result, content(call, "finish", args));
+        assert_eq!(
+            std::fs::read_to_string(&source).unwrap(),
+            "return { fee = 8 }\n"
+        );
+    });
+}
+
+#[test]
+fn supplied_failure_replayed_by_cli_can_be_reviewed_over_mcp() {
+    let game = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let export = "failed check.json";
+    std::fs::write(
+        game.path().join(export),
+        r#"{"ok":false,"until":{"ok":false,"timedOut":true}}"#,
+    )
+    .unwrap();
+    with_server(game.path(), home.path(), false, |call| {
+        content(call, "begin", json!({}));
+        let failed = content(call, "sync", json!({"report":export}));
+        let id = failed["reports"]["explicit"]["id"].as_str().unwrap();
+        let out = command(game.path(), home.path(), "finish")
+            .args(["--report", export])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let again: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(again["complete"], false);
+        assert_eq!(again["reports"]["explicit"]["id"], id);
+        assert_eq!(again["reports"]["duplicates"], 1);
+        let checked = content(
+            call,
+            "finish",
+            json!({"data":{"confirmed":true,"reviewed_failure":id}}),
+        );
+        assert_eq!(checked["complete"], true, "{checked}");
+        assert_ne!(checked["tests"]["status"], "passed");
+        assert_eq!(content(call, "list", json!({}))["total"], 1);
+    });
+}
+
+#[test]
 fn private_project_discovery_over_stdio() {
     let game = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -379,6 +493,9 @@ fn run_server(game: &Path, home: &Path, modern: bool, test: impl FnOnce(&mut Cal
     let list = request("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
     let expected = [
+        "begin",
+        "sync",
+        "finish",
         "obsidian",
         "onboard",
         "asset",
@@ -428,6 +545,32 @@ fn run_server(game: &Path, home: &Path, modern: bool, test: impl FnOnce(&mut Cal
         let tool = tools.iter().find(|t| t["name"] == name).unwrap();
         &tool["inputSchema"]["properties"]
     };
+    let manifest: Value = serde_json::from_str(include_str!("../renium-plugin.json")).unwrap();
+    for name in ["begin", "sync", "finish"] {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        assert_eq!(tool["annotations"]["readOnlyHint"], false);
+        let schema = &tool["inputSchema"];
+        assert_eq!(schema["additionalProperties"], false);
+        assert!(schema.get("required").is_none_or(|r| r == &json!([])));
+        let params = manifest["commands"][name]["arguments"].as_array().unwrap();
+        assert_eq!(params.len(), fields(name).as_object().unwrap().len());
+        for param in params {
+            assert_ne!(param["required"], true);
+            assert!(fields(name).get(param["name"].as_str().unwrap()).is_some());
+        }
+        assert_eq!(fields(name)["budget"]["minimum"], 128);
+        assert_eq!(fields(name)["budget"]["maximum"], 16000);
+    }
+    assert_eq!(fields("sync"), fields("finish"));
+    let data = &fields("sync")["data"];
+    assert_eq!(data["type"], json!(["object", "null"]));
+    assert_eq!(data["required"], json!(["confirmed"]));
+    assert_eq!(data["properties"]["confirmed"]["type"], "boolean");
+    assert_eq!(
+        data["properties"]["reviewed_failure"]["type"],
+        json!(["string", "null"])
+    );
+    assert_eq!(data["additionalProperties"], false);
     assert_eq!(
         fields("brief")["scope"]["enum"],
         json!(["project", "private", "global", null])

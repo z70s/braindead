@@ -41,7 +41,7 @@ class ChainTest(unittest.TestCase):
     def test_flags_follow_release_order(self):
         self.assertEqual(
             [upgrade.flag(v) for v in upgrade.SCHEMAS],
-            ["--v03", "--v04", "--v05", "--v06", "--v07", "--v08", "--v09", "--v10"],
+            ["--v03", "--v04", "--v05", "--v06", "--v07", "--v08", "--v09", "--v10", "--v11"],
         )
         names = list(upgrade.SCHEMAS)
         for version, previous in upgrade.REQUIRES.items():
@@ -49,28 +49,35 @@ class ChainTest(unittest.TestCase):
         self.assertEqual(upgrade.CANDIDATE, names[-1])
         self.assertLessEqual(set(upgrade.LIBRARY), set(upgrade.TRACED))
 
-    def test_published_09_keeps_historical_schema(self):
-        paths, schemas = upgrade.releases(self.argv("0.9.0"))
+    def test_published_releases_keep_historical_schema(self):
+        paths, schemas = upgrade.releases(self.argv("1.0.0"))
         self.assertEqual(list(paths), list(upgrade.SCHEMAS)[:-1])
         self.assertEqual(schemas["0.9.0"], 4)
+        self.assertEqual(schemas["1.0.0"], 5)
         self.assertIsNone(upgrade.SCHEMAS[upgrade.CANDIDATE])
 
     def test_candidate_schema_comes_from_source(self):
-        _, schemas = upgrade.releases(self.argv("1.0.0"))
-        self.assertEqual(schemas["1.0.0"], upgrade.source_schema())
-        _, schemas = upgrade.releases(self.argv("1.0.0", "--v10-schema", "7"))
-        self.assertEqual(schemas["1.0.0"], 7)
-        self.assertIsNone(upgrade.SCHEMAS["1.0.0"], "Parsing must not change the defaults")
+        _, schemas = upgrade.releases(self.argv("1.1.0"))
+        self.assertEqual(schemas["1.1.0"], upgrade.source_schema())
+        _, schemas = upgrade.releases(self.argv("1.1.0", "--v11-schema", "7"))
+        self.assertEqual(schemas["1.1.0"], 7)
+        self.assertIsNone(upgrade.SCHEMAS["1.1.0"], "Parsing must not change the defaults")
 
     def test_each_stage_needs_the_real_previous_release(self):
         base = self.argv("0.8.0")
         self.rejects(base + ["--v10", str(self.bins["1.0.0"])], "--v10 requires --v09")
+        self.rejects(self.argv("0.9.0") + ["--v11", str(self.bins["1.1.0"])],
+                     "--v11 requires --v10")
         self.rejects(self.argv("0.6.0") + ["--v08", str(self.bins["0.8.0"])],
                      "--v08 requires --v07")
 
     def test_schema_options(self):
-        self.rejects(self.argv("0.9.0", "--v10-schema", "4"), "--v10-schema requires --v10")
-        self.rejects(self.argv("1.0.0", "--v10-schema", "3"), "older than the 0.9.0 schema")
+        self.rejects(self.argv("1.0.0", "--v11-schema", "5"), "--v11-schema requires --v11")
+        self.rejects(self.argv("1.1.0", "--v11-schema", "4"), "older than the 1.0.0 schema")
+        self.rejects(self.argv("0.9.0", "--v10-schema", "5"), "--v10-schema requires --v10")
+        self.rejects(self.argv("1.0.0", "--v10-schema", "4"), "invalid choice")
+        _, schemas = upgrade.releases(self.argv("1.0.0", "--v10-schema", "5"))
+        self.assertEqual(schemas["1.0.0"], 5)
         _, schemas = upgrade.releases(self.argv("0.9.0", "--v09-schema", "4"))
         self.assertEqual(schemas["0.9.0"], 4)
         self.rejects(self.argv("0.8.0", "--v09-schema", "4"), "--v09-schema requires --v09")

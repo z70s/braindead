@@ -552,6 +552,7 @@ fn mount_roots(node: &Value, depth: usize, out: &mut BTreeSet<String>) -> bool {
 /// Bounded, link-refusing walk over the source roots for non-Luau files.
 struct DataScan<'a> {
     root: &'a Path,
+    indexed: Option<&'a Index>,
     files: BTreeMap<String, String>,
     limit: usize,
     entries: usize,
@@ -587,6 +588,17 @@ impl DataScan<'_> {
         self.entries += 1;
         if self.entries > MAX_DATA_ENTRIES {
             return self.stop();
+        }
+        // The workflow index just visited these exact files.
+        // Still count each entry and inspect directories ending in .lua.
+        if is_script(rel)
+            && self.indexed.is_some_and(|idx| {
+                idx.files
+                    .binary_search_by(|f| f.path.as_str().cmp(rel))
+                    .is_ok()
+            })
+        {
+            return;
         }
         // Push each component: a verbatim Windows root does not split on '/'.
         let mut path = self.root.to_path_buf();
@@ -625,6 +637,9 @@ impl DataScan<'_> {
                     self.note(format!("data_invalid_name:{rel}"));
                     continue;
                 };
+                if self.indexed.is_some() && crate::onboard::nested_game_marker(&path, name) {
+                    return self.note("nested_project".into());
+                }
                 if excluded(name, depth + 1) {
                     continue;
                 }
@@ -706,6 +721,46 @@ fn snapshot(store: &Store, idx: &Index, config: &Config) -> Result<Snapshot> {
             "Index contains duplicate paths"
         );
     }
+    let (project, data) = supporting_files(store, idx, &mut uncertain, false)?;
+    uncertain.sort();
+    uncertain.dedup();
+    Ok(Snapshot {
+        files,
+        data,
+        project,
+        config: config.digest.clone(),
+        uncertain,
+    })
+}
+
+type Digests = BTreeMap<String, String>;
+
+/// Reuse the bounded source roots and mounting rules before tests have
+/// been declared. This does not read or update a regression baseline.
+pub(crate) fn workflow_inputs(store: &Store, idx: &Index) -> Result<(Digests, bool)> {
+    let mut uncertain = Vec::new();
+    let (mut files, data) = supporting_files(store, idx, &mut uncertain, true)?;
+    files.extend(data);
+    let path = config_path(store)?;
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        _ => match read_regular(&path, MAX_CONFIG) {
+            Ok(bytes) => {
+                files.insert(".braindead/tests.json".into(), content_digest(&bytes));
+            }
+            Err(_) => uncertain.push("test_config_unreadable".into()),
+        },
+    }
+    files.retain(|_, hash| is_hex64(hash));
+    Ok((files, !uncertain.is_empty()))
+}
+
+fn supporting_files(
+    store: &Store,
+    idx: &Index,
+    uncertain: &mut Vec<String>,
+    workflow: bool,
+) -> Result<(Digests, Digests)> {
     // Source roots from the index: the top-level folder of every Luau file.
     let mut roots: BTreeSet<String> = idx
         .files
@@ -754,9 +809,10 @@ fn snapshot(store: &Store, idx: &Index, config: &Config) -> Result<Snapshot> {
     }
     let mut scan = DataScan {
         root: &store.root,
+        indexed: workflow.then_some(idx),
         files: BTreeMap::new(),
         // Luau and data files share the index's file limit.
-        limit: MAX_FILES.saturating_sub(files.len()),
+        limit: MAX_FILES.saturating_sub(idx.files.len()),
         entries: 0,
         bytes: 0,
         notes: 0,
@@ -770,16 +826,7 @@ fn snapshot(store: &Store, idx: &Index, config: &Config) -> Result<Snapshot> {
         scan.visit(root, 0);
     }
     uncertain.append(&mut scan.uncertain);
-    let data = scan.files;
-    uncertain.sort();
-    uncertain.dedup();
-    Ok(Snapshot {
-        files,
-        data,
-        project,
-        config: config.digest.clone(),
-        uncertain,
-    })
+    Ok((project, scan.files))
 }
 
 // ---------------------------------------------------------------------------

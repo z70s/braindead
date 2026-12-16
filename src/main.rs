@@ -1,4 +1,6 @@
 mod asset;
+mod guides;
+mod hook;
 mod inspect;
 mod intel;
 mod library;
@@ -12,13 +14,16 @@ mod regression;
 mod review;
 mod runner;
 mod runtime;
+mod setup;
 mod store;
 mod style;
 mod vault;
 mod visual;
+mod workflow;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Arg, ArgAction, Command};
+use guides::{GuideChange, guide_plan, init_changes, install_guides};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -146,6 +151,9 @@ fn design_brief(store: &Store, mut input: Args) -> Result<Value> {
 }
 
 fn dispatch(root: &Path, command: &str, args: Value) -> Result<Value> {
+    if matches!(command, "begin" | "sync" | "finish") {
+        return workflow::dispatch(&Store::open(root, false)?, command, args);
+    }
     if command == "onboard" {
         return onboard::dispatch(&Store::open(root, false)?, args);
     }
@@ -293,6 +301,50 @@ fn cli() -> Command {
         )
         .subcommand(Command::new("plugin").hide(true))
         .subcommand(
+            Command::new("setup")
+                .about("Preview local agent hooks for an explicit absolute --root")
+                .arg(
+                    Arg::new("host")
+                        .long("host")
+                        .required(true)
+                        .value_parser(["claude", "codex"]),
+                )
+                .arg(flag(
+                    "apply",
+                    "Initialize this game and install or update the selected hooks",
+                ))
+                .arg(flag(
+                    "status",
+                    "Check existing settings and local activity without writing",
+                ))
+                .arg(flag(
+                    "remove",
+                    "Remove only managed hooks for this host and game",
+                ))
+                .group(clap::ArgGroup::new("action").args(["apply", "status", "remove"]))
+                .arg(
+                    flag(
+                        "agents",
+                        "Also plan or install instructions in AGENTS.md and CLAUDE.md",
+                    )
+                    .conflicts_with_all(["status", "remove"]),
+                ),
+        )
+        .subcommand(
+            Command::new("hook")
+                .about("Handle a local agent hook on stdin for an explicit absolute --root")
+                .arg(
+                    Arg::new("host")
+                        .long("host")
+                        .required(true)
+                        .value_parser(["claude", "codex"]),
+                )
+                .arg(flag(
+                    "setup",
+                    "Print the hook configuration without installing it",
+                )),
+        )
+        .subcommand(
             Command::new("consolidate")
                 .about("Show duplicate entries grouped automatically in search and context"),
         )
@@ -376,67 +428,28 @@ fn cli() -> Command {
     cli
 }
 
-fn install_guides(root: &Path) -> Result<()> {
-    use std::{fs, io::Write};
-    const GUIDE: &str = include_str!("../docs/agent-instructions.md");
-    const PREVIOUS: &[&str] = &[
-        include_str!("../tests/fixtures/agent-v010.md"),
-        include_str!("../tests/fixtures/agent-v020.md"),
-        include_str!("../tests/fixtures/agent-v030.md"),
-        include_str!("../tests/fixtures/agent-v040.md"),
-        include_str!("../tests/fixtures/agent-v050.md"),
-        include_str!("../tests/fixtures/agent-v060.md"),
-        include_str!("../tests/fixtures/agent-v070.md"),
-        // 0.8 and 0.9 installed the same block.
-        include_str!("../tests/fixtures/agent-v090.md"),
-    ];
-    let mut pending = Vec::new();
-    for name in ["AGENTS.md", "CLAUDE.md"] {
-        let file = root.join(name);
-        ensure!(
-            !file.is_symlink() && (!file.exists() || file.is_file()),
-            "Refusing to edit linked or special file {name}"
-        );
-        let contents = if file.try_exists()? {
-            fs::read_to_string(&file)?
-        } else {
-            String::new()
-        };
-        let next = if let Some(start) = contents.find("<!-- braindead:memory -->") {
-            // Replace only the original generated block. Preserve local customization.
-            let marker = "<!-- /braindead:memory -->";
-            let Some(end) = contents[start..].find(marker) else {
-                continue;
-            };
-            let end = start + end + marker.len();
-            let existing = contents[start..end].replace("\r\n", "\n");
-            if !PREVIOUS.iter().any(|guide| guide.trim() == existing) {
-                continue;
-            }
-            format!("{}{}{}", &contents[..start], GUIDE.trim(), &contents[end..])
-        } else {
-            format!("{contents}\n\n{}\n", GUIDE.trim())
-        };
-        if next != contents {
-            pending.push((file, next));
-        }
-    }
-    for (file, next) in pending {
-        let mut tmp = tempfile::NamedTempFile::new_in(root)?;
-        tmp.write_all(next.as_bytes())?;
-        if file.try_exists()? {
-            tmp.as_file()
-                .set_permissions(fs::metadata(&file)?.permissions())?;
-        }
-        tmp.persist(file)?;
-    }
-    Ok(())
-}
-
 fn execute(args: &clap::ArgMatches) -> Result<ExitCode> {
     let (name, sub) = args.subcommand().unwrap();
     if name == "plugin" {
         return Ok(plugin::run());
+    }
+    if matches!(name, "hook" | "setup") {
+        let root = args
+            .get_one::<PathBuf>("root")
+            .filter(|root| root.is_absolute())
+            .with_context(|| format!("Specify an absolute --root for {name}"))?;
+        let host = sub.get_one::<String>("host").unwrap();
+        let output = if name == "setup" {
+            let action = ["apply", "status", "remove"]
+                .into_iter()
+                .find(|key| sub.get_flag(key))
+                .unwrap_or("preview");
+            setup::run(root, host, action, sub.get_flag("agents"))?
+        } else {
+            hook::run(root, host, sub.get_flag("setup"))?
+        };
+        println!("{output}");
+        return Ok(ExitCode::SUCCESS);
     }
     let root = args
         .get_one::<PathBuf>("root")
@@ -536,6 +549,21 @@ fn error_code(err: &anyhow::Error) -> &'static str {
     }
 }
 
+// A hook host can treat exit 2 as an instruction to block the prompt.
+// On parse failure there are no ArgMatches, so skip only the global flags
+// that can precede a command. A root or query called "hook" is just data.
+fn usage_exit_code() -> i32 {
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--root" {
+            args.next();
+        } else if arg != "--json" && !arg.as_encoded_bytes().starts_with(b"--root=") {
+            return if arg == "hook" { 1 } else { 2 };
+        }
+    }
+    2
+}
+
 fn main() -> ExitCode {
     let args = cli().try_get_matches().unwrap_or_else(|err| {
         if !err.use_stderr() {
@@ -552,7 +580,7 @@ fn main() -> ExitCode {
             first.split_whitespace().collect::<Vec<_>>().join(" ")
         };
         eprintln!("{}", json!({"code":"invalid_arguments","message":message}));
-        std::process::exit(2)
+        std::process::exit(usage_exit_code())
     });
     execute(&args).unwrap_or_else(|e| {
         eprintln!(

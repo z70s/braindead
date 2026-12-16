@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "braindead",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Remember decisions, fixes and playtests across Roblox development sessions.",
   "executable": {
     "windows": ["braindead.exe", "plugin"],
@@ -11,6 +11,35 @@
   "guide": "AGENTS.md",
   "permissions": [],
   "commands": {
+    "begin": {
+      "description": "Start a local task with a focused brief and a private snapshot of the selected game.",
+      "arguments": [
+        {"name": "query", "type": "string", "description": "Task or feature for the brief."},
+        {"name": "task", "type": "string", "description": "Stable task ID for sync and finish. Omit for the default task."},
+        {"name": "path", "type": "string", "description": "Project-relative file to focus on."},
+        {"name": "budget", "type": "integer", "description": "Estimated token ceiling, 128 to 16000. Default 900."}
+      ]
+    },
+    "sync": {
+      "description": "Refresh local evidence, check changed sources and read test reports without running tests.",
+      "arguments": [
+        {"name": "task", "type": "string", "description": "Task ID used by begin."},
+        {"name": "path", "type": "string", "description": "Project-relative file to focus on."},
+        {"name": "budget", "type": "integer", "description": "Estimated token ceiling, 128 to 16000. Default 900."},
+        {"name": "report", "type": "string", "description": "Additional project-relative JSON test report. Keep reports out of Git, including .braindead/reports/ in older games."},
+        {"name": "data", "type": "string", "description": "JSON with confirmed set to true. For a user-confirmed decision, use title and text to create privately or id, revision and path to revalidate in the existing scope. Use reviewed_failure alone to acknowledge one task failure without claiming a pass."}
+      ]
+    },
+    "finish": {
+      "description": "Check the task again and report remaining work, stale decisions and test evidence.",
+      "arguments": [
+        {"name": "task", "type": "string", "description": "Task ID used by begin."},
+        {"name": "path", "type": "string", "description": "Project-relative file to focus on."},
+        {"name": "budget", "type": "integer", "description": "Estimated token ceiling, 128 to 16000. Default 900."},
+        {"name": "report", "type": "string", "description": "Additional project-relative JSON test report. Keep reports out of Git, including .braindead/reports/ in older games."},
+        {"name": "data", "type": "string", "description": "JSON with confirmed set to true. For a user-confirmed decision, use title and text to create privately or id, revision and path to revalidate in the existing scope. Use reviewed_failure alone to acknowledge one task failure without claiming a pass."}
+      ]
+    },
     "onboard": {
       "description": "Discover a Roblox project and maintain its private local context.",
       "arguments": [
